@@ -1634,6 +1634,47 @@ Acceptance criteria:
 - **Layouts** keep all of it within template version 2; older layouts open unchanged (the app's captions and values, English dates). The map image's panel keeps its English captions for now (a follow-up).
 - Tests: a caption replaced and hidden; decimal places (9.99 → 10); a hand-written value drawn as written, the mark and the way back; date names in es, fr, de and ja for each format; sanitising and the length limit; layout round trips and an older layout unchanged; a browser test reading the exported PNG for a replaced caption and value.
 
+#### AV-1033: Data Exports for Video Editors: After Effects mgJSON, per-Frame CSV and JSON, Captions and Markers
+
+Dependencies: AV-1004, AV-1021, AV-1026, AV-1027, TD-059, TD-081, TD-091
+
+GitHub issue #36 (M12, #33). An editor's own graphics cannot use the overlay's data. References read for ideas only: the gopro-telemetry package's `toMgjson` (ISC) and its linked minimal example describe the mgJSON shape, since Adobe publishes no full specification.
+
+Acceptance criteria:
+- **One panel.** *Data for editors*, beside the overlay's exports whenever there is a video and an activity (template mode and the canvas). The reader picks the figures (from those the activity has: speed, pace, distance, elapsed and moving time, elevation, climb, heart rate, cadence, power, temperature, grade, heading), the units (the reader's), and *Include positions* (off by default). Each format is one download named after the video.
+- **The same moments as the video.** Values are sampled at the video's frame times over the cut (TD-081), through the one timeline (offset TD-059, speed TD-099), at the rate the PNG export would use; a frame outside the activity has no value (an empty cell, an absent sample), never a made-up one.
+- **After Effects mgJSON.** One file with a dynamic data stream per chosen figure (numbers, with their pattern and range) and, when included, latitude and longitude; sampled per frame, times in the file's own clock from 0. Longer than 3 hours, it is split into parts of at most 3 hours in a ZIP, each part's start said in its name. The shape follows the published examples; a test checks the structure against a fixture written from them.
+- **CSV and JSON per frame.** Frame number, video seconds, the source timecode (AV-1026) when the video has one, and each value in stored units, the units stated in the header (CSV) or a `units` object (JSON).
+- **Captions.** SRT and WebVTT, one cue per second of video (or less at the cut's end), each the chosen figures written as the overlay writes them, in the reader's units.
+- **Markers** for the laps and the splits (every km or mile, AV-1021), placed at the video time where each falls (through the speed's inverse, TD-099) and only those inside the cut: FCPXML (Final Cut Pro, DaVinci Resolve), FCP 7 XML (Premiere Pro imports its markers) and a Resolve EDL of markers. A format that would hold no marker is offered disabled with the reason.
+- **Privacy.** Positions only when *Include positions* is on, and then only the moments the privacy trim (TD-091) keeps; nothing else of the route is written. Everything is made on the device.
+- Tests: values at frame times (with an offset, a cut and a factor); a frame outside the activity; the mgJSON structure and the 3-hour split; CSV and JSON headers and units; caption timing and text; each marker file read back (XML parsed, EDL lines), only markers inside the cut; positions absent by default and trimmed when on; a browser test downloading each format.
+
+#### AV-1034: A Transparent MOV for Video Editors (PNG Frames), and an Editor Choice in the Export Panel
+
+Dependencies: AV-1006, AV-1026, AV-1033
+
+GitHub issue #34 (M12, #33). The PNG sequence works everywhere but is a ZIP of thousands of files; the WebM's alpha is not read by every editor.
+
+Acceptance criteria:
+- **A MOV with PNG frames.** A QuickTime file whose video track's samples are the overlay's PNG frames (`png ` sample entry, 32-bit depth, so alpha is kept), at the exact frame rate (23.976, 29.97, 59.94 as rationals, TD-059), over the cut, with a timecode track (`tmcd`) starting at the source's timecode when it has one (AV-1026). Written by a small MOV writer of our own (the muxing library has no PNG codec), streamed to the same archive storage as the PNG sequence (OPFS, else memory), its size estimated before it starts. No audio.
+- **Read back.** A test reads the file with mp4box: the codec is `png `, the frame count and duration are exact, the timecode track's start is the source's, and a sample decodes to a picture whose transparent pixels are transparent.
+- **An editor choice.** In the export panel, *For: Premiere Pro / After Effects / Final Cut Pro / DaVinci Resolve / Any editor*, which picks the format recorded for that editor (MOV, PNG sequence or WebM) and says why in one sentence; the format can still be picked by hand. The record is TD-106's table, written from each editor's documentation and marked **not yet checked in the editor** until someone imports the test files.
+- Not done here, and said in TD-106: ProRes 4444 (no encoder in the browser within the app's size and licence limits), HEVC with alpha, QuickTime Animation.
+- Tests: the MOV's boxes and timing at 23.976, 30 and 59.94; the timecode track; alpha read back in a browser test; the editor choice picking the recorded format.
+
+#### AV-1035: A Guide per Video Editor for the Overlay's Exports
+
+Dependencies: AV-1033, AV-1034
+
+GitHub issue #38 (M12, #33). Readers must find out alone how to bring the overlay into their editor.
+
+Acceptance criteria:
+- **Four guides** (Premiere Pro, After Effects, Final Cut Pro, DaVinci Resolve), as pages in the app and as Markdown in `docs/guides/`: which export to choose (AV-1034) and why; importing it (PNG sequence frame rate and alpha interpretation, the MOV, the data of AV-1033: mgJSON in After Effects, markers and captions); placing it over the clip by timecode (AV-1026) or the cut's start; trimming and scaling; common problems (wrong frame rate, premultiplied alpha, a sequence imported as stills, variable frame rate phone footage).
+- **Honest about checking.** Each guide names the editor version its steps were written for and says, at the top, that its steps come from the editor's documentation and have not yet been checked in the editor, until someone does; screenshots are added then.
+- **Linked** from the export panel's editor choice and the data panel, and from the app's navigation where other guides or help pages are; every link resolves (a test).
+- Tests: the routes render; the links from the panels resolve; a docs check that every guide names a version and carries the not-yet-checked note or its screenshots.
+
 ### Epic E11: Route Builder and Custom Track Export
 
 #### AV-1101: Define Route Draft Domain Model

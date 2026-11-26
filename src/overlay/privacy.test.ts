@@ -59,6 +59,8 @@ const overlayFiles = [
   join(SRC, 'components/OverlayLayer.tsx'),
   join(SRC, 'components/OverlayPreview.tsx'),
   join(SRC, 'components/BurnedInExportPanel.tsx'),
+  // AV-1033 (TD-105). Data for editors: the overlay's numbers written to files, kept nowhere.
+  join(SRC, 'components/EditorDataPanel.tsx'),
   join(SRC, 'components/RouteOverlayPanel.tsx'),
   join(SRC, 'components/RouteOverlayLink.tsx'),
 ];

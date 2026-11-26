@@ -27,6 +27,18 @@ export function formatFrameRate(fps: number): string {
   return Math.abs(fps - 24000 / 1001) < 1e-6 ? '23.976' : String(short);
 }
 
+/**
+ * The offered rate nearest the video's own, so a 25 fps video starts at 25 and
+ * a GoPro's 29.97 starts at 29.97, not at a 30 that would drift (TD-059).
+ */
+export function nearestFrameRate(frameIntervalSeconds: number | undefined): number {
+  if (!frameIntervalSeconds || !(frameIntervalSeconds > 0)) return DEFAULT_EXPORT_FRAME_RATE;
+  const own = 1 / frameIntervalSeconds;
+  return EXPORT_FRAME_RATES.reduce((best, rate) =>
+    Math.abs(rate - own) < Math.abs(best - own) ? rate : best,
+  );
+}
+
 /** Pictures taller than this are not offered; 8K frames would not fit a 4 GB archive for long. */
 export const EXPORT_HEIGHT_PRESETS = [720, 1080, 2160] as const;
 

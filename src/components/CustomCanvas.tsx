@@ -89,6 +89,7 @@ import type { VideoTrim } from '../overlay/trim';
 import type { OverlayMedia, OverlayVideo } from '../state/overlayStore';
 import { GITHUB_URL } from './SiteFooter';
 import { BurnedInExportPanel } from './BurnedInExportPanel';
+import { EditorDataPanel } from './EditorDataPanel';
 import { OverlayExportPanel } from './OverlayExportPanel';
 import { DateSettings, PercentField } from './RouteOverlayPanel';
 import { ShownEditor } from './ShownEditor';
@@ -730,6 +731,18 @@ export function CustomCanvas({
             <p className="overlay-controls__hint">
               A video with the overlay burned in needs a source video: add one above.
             </p>
+          )}
+          {video && (
+            <EditorDataPanel
+              video={video}
+              activity={activity}
+              offsetSeconds={offsetSeconds}
+              videoWarp={videoWarp}
+              trim={trim}
+              privacyTrim={privacyTrim}
+              units={units}
+              media={media}
+            />
           )}
         </div>
       )}

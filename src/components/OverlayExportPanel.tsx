@@ -10,13 +10,13 @@ import {
 } from '../overlay/export/client';
 import { isOverlayExportError } from '../overlay/export/errors';
 import {
-  DEFAULT_EXPORT_FRAME_RATE,
   EXPORT_FRAME_RATES,
   EXPORT_HEIGHT_PRESETS,
   exportDimensions,
   formatBytes,
   formatFrameRate,
   highestFittingFrameRate,
+  nearestFrameRate,
   planExport,
   planWebmExport,
 } from '../overlay/export/plan';
@@ -108,18 +108,6 @@ type Phase =
   | { status: 'error'; message: string };
 
 const NATIVE = 'native';
-
-/**
- * The offered rate nearest the video's own, so a 25 fps video starts at 25 and
- * a GoPro's 29.97 starts at 29.97, not at a 30 that would drift (TD-059).
- */
-function nearestFrameRate(frameIntervalSeconds: number | undefined): number {
-  if (!frameIntervalSeconds || !(frameIntervalSeconds > 0)) return DEFAULT_EXPORT_FRAME_RATE;
-  const own = 1 / frameIntervalSeconds;
-  return EXPORT_FRAME_RATES.reduce((best, rate) =>
-    Math.abs(rate - own) < Math.abs(best - own) ? rate : best,
-  );
-}
 
 const baseName = (fileName: string) => fileName.replace(/\.[^.]+$/, '') || 'overlay';
 
