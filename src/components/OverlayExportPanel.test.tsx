@@ -11,6 +11,7 @@ import type { ExportJob, ExportOutput } from '../overlay/export/client';
 import { DEFAULT_SHAPE, DEFAULT_OVERLAY_STYLE as DEFAULT_OVERLAY_TEMPLATE_STYLE } from '../overlay/template';
 import { DEFAULT_OVERLAY_CONTROLS, type OverlayControls } from '../overlay/presets';
 import type { OverlayMedia, OverlayVideo } from '../state/overlayStore';
+import { makeSourceTimecode } from '../overlay/timecode';
 import { makeActivity } from '../test/helpers/activity';
 import { usePersonalStore } from '../state/personalStore';
 import { useMapVideoStore } from '../state/mapVideoStore';
@@ -519,6 +520,55 @@ describe('telling the page a file is finished (AV-1011)', () => {
     expect(screen.getByTestId('reports')).toHaveTextContent(/^false,true$/);
     await userEvent.click(screen.getByRole('button', { name: 'Take the panel away' }));
     expect(screen.getByTestId('reports')).toHaveTextContent(/^false,true,false$/);
+  });
+});
+
+describe('a transparent MOV and the editor choice (AV-1034)', () => {
+  const editor = () => within(panel()).getByRole('combobox', { name: 'For' });
+
+  it('is a format of its own: sent as a movie, named .mov, with how to place it', async () => {
+    const { start, jobs } = setup();
+    await userEvent.click(within(panel()).getByRole('radio', { name: 'Transparent MOV (PNG frames)' }));
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Export transparent MOV' }));
+    expect(start.mock.calls[0]![0]).toMatchObject({ container: 'mov' });
+    await act(async () => {
+      jobs[0]!.resolve({ file: new Blob(['mov']), bytes: 3, frameCount: 300, dispose: async () => undefined });
+    });
+    expect(screen.getByRole('link', { name: /GH010042-overlay-1920x1080-30fps\.mov/ })).toBeInTheDocument();
+    expect(panel()).toHaveTextContent(/PNG frames with an alpha channel/);
+  });
+
+  it('says which format an editor set, and that a page it could not read is not its source', async () => {
+    setup();
+    await userEvent.selectOptions(editor(), 'Premiere Pro');
+    expect(panel()).toHaveTextContent('Format set to PNG sequence (ZIP).');
+    expect(screen.getByTestId('editor-why')).toHaveTextContent(/documentation could not be read; not yet checked in Premiere Pro/);
+    await userEvent.selectOptions(editor(), 'Final Cut Pro');
+    expect(panel()).toHaveTextContent('Format set to Transparent MOV (PNG frames).');
+    expect(screen.getByTestId('editor-why')).toHaveTextContent(/From the editor’s documentation; not yet checked in Final Cut Pro/);
+  });
+
+  it('turns source numbering off for a MOV and says when it holds no timecode track', async () => {
+    setup({ video: { ...video, timecode: makeSourceTimecode({ startFrame: 10, rate: { numerator: 30, denominator: 1 }, timebase: 30, dropFrame: false, source: 'timecode-track' }) } });
+    await userEvent.click(within(panel()).getByRole('radio', { name: 'Transparent MOV (PNG frames)' }));
+    expect(within(panel()).queryByRole('checkbox', { name: /Number the frames/ })).toBeNull();
+    expect(screen.getByTestId('timecode-note')).toHaveTextContent('written in the movie’s timecode track');
+    await userEvent.selectOptions(within(panel()).getByLabelText('Frame rate'), '10');
+    expect(screen.getByTestId('timecode-note')).toHaveTextContent('The movie has no timecode track');
+  });
+
+  it('leaves the format alone for any editor, and picks the recorded one for the others', async () => {
+    setup();
+    expect(editor()).toHaveValue('any');
+    expect(within(panel()).getByRole('radio', { name: 'PNG sequence (ZIP)' })).toBeChecked();
+    await userEvent.selectOptions(editor(), 'Final Cut Pro');
+    expect(within(panel()).getByRole('radio', { name: 'Transparent MOV (PNG frames)' })).toBeChecked();
+    expect(screen.getByTestId('editor-why')).toHaveTextContent(/not yet checked in Final Cut Pro/);
+    await userEvent.selectOptions(editor(), 'Premiere Pro');
+    expect(within(panel()).getByRole('radio', { name: 'PNG sequence (ZIP)' })).toBeChecked();
+    // The reader can still choose by hand.
+    await userEvent.click(within(panel()).getByRole('radio', { name: 'Transparent MOV (PNG frames)' }));
+    expect(within(panel()).getByRole('radio', { name: 'Transparent MOV (PNG frames)' })).toBeChecked();
   });
 });
 

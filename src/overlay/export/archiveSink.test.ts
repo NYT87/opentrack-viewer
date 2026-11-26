@@ -25,9 +25,17 @@ describe('the archive sink (AV-1006)', () => {
     expect(entries.map((entry) => entry.name)).toEqual(['a.txt']);
   });
 
-  it('cannot write at a position in memory, which is what keeps a video out of it', async () => {
+  it('has no writeAt in memory, which is what keeps a video out of it', async () => {
+    expect((await createArchiveSink('x.zip')).writeAt).toBeUndefined();
+  });
+
+  it('patches bytes at a position in memory, across the chunks it holds (AV-1034)', async () => {
     const archive = await createArchiveSink('x.zip');
-    expect(archive.writeAt).toBeUndefined();
+    archive.sink.write(new Uint8Array([1, 2, 3]));
+    archive.sink.write(new Uint8Array([4, 5, 6]));
+    archive.patchAt(new Uint8Array([9, 9, 9]), 2);
+    const blob = await archive.finish();
+    expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([1, 2, 9, 9, 9, 6]);
   });
 
   it('copies what it is given, since the writer reuses its buffers', async () => {
@@ -117,8 +125,8 @@ describe('the archive sink on the origin-private file system (AV-1006)', () => {
   it('also writes at an absolute position, for a format that goes back to patch its header', async () => {
     const fake = fakeOpfs();
     const archive = await createArchiveSink('overlay-export-a.zip');
-    archive.writeAt!(new Uint8Array([7, 7]), 100);
-    archive.writeAt!(new Uint8Array([1]), 0);
+    archive.patchAt(new Uint8Array([7, 7]), 100);
+    archive.patchAt(new Uint8Array([1]), 0);
     expect(fake.writes).toEqual([
       { bytes: [7, 7], at: 100 },
       { bytes: [1], at: 0 },

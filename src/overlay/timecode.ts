@@ -197,7 +197,7 @@ export function sameFrameRate(fps: number, tc: SourceTimecode): boolean {
 }
 
 /** What each export can do with the timecode, for the panels (AV-1026, TD-095). */
-export type TimecodeExport = 'png-sequence' | 'webm' | 'burned-in';
+export type TimecodeExport = 'png-sequence' | 'webm' | 'burned-in' | 'mov' | 'mov-without';
 
 /** The sentence a panel shows: where the picture starts, where that came from, what the file holds. */
 export function timecodeLine(tc: SourceTimecode | undefined, kind: TimecodeExport): string {
@@ -208,6 +208,10 @@ export function timecodeLine(tc: SourceTimecode | undefined, kind: TimecodeExpor
   if (tc.dropFrame) parts.push('Drop-frame: the label skips numbers to keep to the clock.');
   if (tc.note) parts.push(tc.note);
   if (kind === 'png-sequence') parts.push('It is written in the metadata file.');
+  else if (kind === 'mov') parts.push('It is written in the movie’s timecode track.');
+  else if (kind === 'mov-without') {
+    parts.push('The movie has no timecode track: it holds one only at the source’s own frame rate, from the video’s own timecode track.');
+  }
   else if (kind === 'webm') {
     parts.push("A WebM has no timecode track, so this file does not hold it; the PNG sequence's metadata file does.");
   } else {

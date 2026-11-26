@@ -255,3 +255,53 @@ test('exports only the part of the video kept, each frame as at that moment of t
   expect(Buffer.from(part[1]!.data).equals(Buffer.from(whole[21]!.data))).toBe(true);
   expect(Buffer.from(part[30]!.data).equals(Buffer.from(whole[50]!.data))).toBe(true);
 });
+
+test('exports a transparent MOV of PNG frames that reads back with its alpha, timing and timecode (AV-1034)', async ({
+  page,
+}, testInfo) => {
+  const panel = await openWithFiles(page, testInfo.outputDir);
+  await panel.getByLabel('Frame rate').selectOption({ label: '29.97 fps' });
+  await panel.getByLabel('For').selectOption({ label: 'Final Cut Pro' });
+  await expect(panel.getByRole('radio', { name: 'Transparent MOV (PNG frames)' })).toBeChecked();
+  const planned = /(\d+) frames, (\d+) × (\d+)/.exec((await panel.getByTestId('export-plan').textContent()) ?? '')!;
+  const [frameCount, width, height] = [Number(planned[1]), Number(planned[2]), Number(planned[3])];
+
+  await panel.getByRole('button', { name: 'Export transparent MOV' }).click();
+  const link = panel.getByRole('link', { name: /overlay-\d+x\d+-29\.97fps\.mov/ });
+  await expect(link).toBeVisible({ timeout: 90_000 });
+  const bytes = new Uint8Array(await fetchBlobBytes(page, (await link.getAttribute('href'))!));
+
+  const MP4Box = (await import('mp4box')).default;
+  const file = MP4Box.createFile() as unknown as {
+    onReady: (info: { tracks: { id: number; codec: string; nb_samples: number; timescale: number; duration: number }[] }) => void;
+    appendBuffer(buffer: ArrayBuffer & { fileStart: number }): number;
+    flush(): void;
+    getTrackSamplesInfo(id: number): { offset: number; size: number }[];
+  };
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer & { fileStart: number };
+  buffer.fileStart = 0;
+  let info!: Parameters<typeof file.onReady>[0];
+  file.onReady = (ready) => (info = ready);
+  file.appendBuffer(buffer);
+  file.flush();
+
+  const [picture, timecode] = info.tracks;
+  expect(picture!.codec).toBe('png ');
+  expect(picture!.nb_samples).toBe(frameCount);
+  expect(picture!.duration / picture!.timescale).toBeCloseTo((frameCount * 1001) / 30000, 6);
+  expect(timecode!.codec).toBe('tmcd');
+  const [counter] = file.getTrackSamplesInfo(timecode!.id);
+  // The HERO8 clip's own timecode, as the PNG sequence's metadata states it.
+  expect(new DataView(bytes.buffer, bytes.byteOffset).getUint32(counter!.offset)).toBe(1_692_868);
+
+  // A sample is a PNG of the planned size, clear where nothing is drawn and drawn somewhere.
+  const samples = file.getTrackSamplesInfo(picture!.id);
+  const first = decodePng(Buffer.from(bytes.subarray(samples[0]!.offset, samples[0]!.offset + samples[0]!.size)));
+  expect([first.width, first.height]).toEqual([width, height]);
+  expect(first.pixels[3]).toBe(0);
+  expect(first.pixels[((height >> 1) * width + (width >> 1)) * 4 + 3]).toBe(0);
+  let drawn = 0;
+  for (let i = 3; i < first.pixels.length; i += 4) if (first.pixels[i]! > 0) drawn += 1;
+  expect(drawn).toBeGreaterThan(1000);
+  expect(drawn).toBeLessThan((width * height) / 2);
+});

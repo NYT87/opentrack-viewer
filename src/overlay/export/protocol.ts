@@ -46,6 +46,8 @@ export interface ExportRequest {
    * the worker registers them with `FontFace` and waits for them before its first frame.
    */
   fonts?: FontBytes[];
+  /** AV-1034 (TD-106). A QuickTime movie of the frames instead of a ZIP of files; absent is the ZIP. */
+  container?: 'mov';
   /**
    * Chosen by the page, so the page can delete the file even if the worker is
    * stopped mid-write and never reports it.

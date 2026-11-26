@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Activity } from '../domain/activity';
 import { formatDuration, type UnitSystem } from '../domain/units';
+import { EDITORS, formatForEditor, type EditorId } from '../overlay/export/editors';
+import { movTimecode } from '../overlay/export/movWriter';
 import { storageLimitBytes } from '../overlay/export/archiveSink';
 import {
   probeExportStorage,
@@ -80,7 +82,7 @@ type StorageState =
   | { status: 'failed'; message: string };
 
 /** AV-1012. What the overlay is saved as. */
-type ExportFormat = 'png' | 'webm';
+type ExportFormat = 'png' | 'webm' | 'mov';
 
 type WebmState = { status: 'checking' } | { status: 'ready' } | { status: 'unavailable'; reason: string };
 
@@ -96,6 +98,8 @@ type Phase =
       frameCount: number;
       /** The rate it was drawn at, for the note on setting the editor to match. */
       fps: number;
+      /** AV-1034. Whether a MOV carries a timecode track. */
+      timecode: boolean;
       /** AV-1026. Whether the frames are named by the source's frame numbers. */
       bySource: boolean;
       /** Things the reader should know about the file. */
@@ -108,6 +112,7 @@ type Phase =
   | { status: 'error'; message: string };
 
 const NATIVE = 'native';
+const FORMAT_NAMES: Record<ExportFormat, string> = { png: 'PNG sequence (ZIP)', mov: 'Transparent MOV (PNG frames)', webm: 'Transparent video (WebM)' };
 
 const baseName = (fileName: string) => fileName.replace(/\.[^.]+$/, '') || 'overlay';
 
@@ -146,6 +151,7 @@ export function OverlayExportPanel({
   const [loading, setLoading] = useState<{ done: number; total: number } | undefined>(undefined);
   const [storageState, setStorageState] = useState<StorageState>({ status: 'checking' });
   const [format, setFormat] = useState<ExportFormat>('png');
+  const [editor, setEditor] = useState<EditorId>('any');
   // AV-1026. Off unless asked for; the session's own, never stored.
   // The clip it was asked for, so another clip starts with it off.
   const [numberFor, setNumberFor] = useState<File | undefined>(undefined);
@@ -189,9 +195,19 @@ export function OverlayExportPanel({
     };
   }, [probeWebm]);
   const asWebm = format === 'webm' && webmState.status === 'ready';
+  // AV-1034. Needs no WebCodecs: wherever the PNG sequence is.
+  const asMov = format === 'mov';
+  const container = asMov ? 'mov' : 'zip';
+  // An editor's recorded format, unless this browser cannot make it; the radios can still be changed.
+  const chooseEditor = (id: EditorId) => {
+    setEditor(id);
+    const recorded = formatForEditor(id);
+    if (recorded && (recorded !== 'webm' || webmState.status === 'ready')) setFormat(recorded);
+  };
+  const editorChoice = EDITORS.find((entry) => entry.id === editor);
 
   const storageLimitBytesNow =
-    storageState.status === 'ready' ? storageLimitBytes(storageState.storage) : ZIP_MAX_BYTES;
+    storageState.status === 'ready' ? storageLimitBytes(storageState.storage, container) : ZIP_MAX_BYTES;
 
   // Without a video the frames run across the activity's own span, from its first timed point.
   const activitySpan = useMemo(
@@ -223,6 +239,7 @@ export function OverlayExportPanel({
     width: exportWidth,
     height: exportHeight,
     limitBytes: storageLimitBytesNow,
+    container,
   });
   const webmPlan = planWebmExport({
     videoDurationSeconds: exportSeconds,
@@ -234,7 +251,7 @@ export function OverlayExportPanel({
   // AV-1026 (TD-095). The source's timecode at the first frame: the cut's start added, in whole source frames.
   const startTimecode = video?.timecode ? addSeconds(video.timecode, range?.trimmed ? range.start : 0) : undefined;
   const numberingOffered = startTimecode !== undefined && sameFrameRate(plan.fps, startTimecode);
-  const bySource = numberFor !== undefined && numberFor === video?.file && numberingOffered && !asWebm;
+  const bySource = numberFor !== undefined && numberFor === video?.file && numberingOffered && !asWebm && !asMov;
   // Off again once the rate leaves the source's, so it cannot switch itself back on when it returns.
   const changeFps = (rate: number) => {
     setFps(rate);
@@ -266,7 +283,7 @@ export function OverlayExportPanel({
   const sessionFigures = usePersonalStore((state) => state.personal);
   const personal = built.template.components.some((component) => component.type === 'zones') ? sessionFigures : {};
   // Everything that changes the picture. A finished export is compared with it.
-  const signature = JSON.stringify([built.template, personal, units, effectiveOffset, video ? videoWarp : undefined, range?.start, range?.end, plan.fps, plan.width, plan.height, asWebm, startTimecode?.startFrame, bySource]);
+  const signature = JSON.stringify([built.template, personal, units, effectiveOffset, video ? videoWarp : undefined, range?.start, range?.end, plan.fps, plan.width, plan.height, asWebm, asMov, startTimecode?.startFrame, bySource]);
   const fallbackFps = plan.fitsArchive || asWebm
     ? undefined
     : highestFittingFrameRate({
@@ -274,6 +291,7 @@ export function OverlayExportPanel({
         width: exportWidth,
         height: exportHeight,
         limitBytes: storageLimitBytesNow,
+        container,
       });
 
   // The archive is stored until the reader has it; leaving the page frees it.
@@ -353,7 +371,7 @@ export function OverlayExportPanel({
     });
   };
   const launch = (images?: Record<string, ImageBitmap>, fonts?: FontBytes[]) => {
-    const madeAs: ExportFormat = asWebm ? 'webm' : 'png';
+    const madeAs: ExportFormat = asWebm ? 'webm' : asMov ? 'mov' : 'png';
 
     let active: ExportJob;
     try {
@@ -369,6 +387,7 @@ export function OverlayExportPanel({
         ...(range?.trimmed ? { trimStartSeconds: range.start } : {}),
         ...(startTimecode ? { startTimecode } : {}),
         ...(bySource ? { numberFramesBySource: true } : {}),
+        ...(asMov ? { container: 'mov' as const } : {}),
         units,
         template: built.template,
         activity,
@@ -409,9 +428,10 @@ export function OverlayExportPanel({
           status: 'done',
           format: madeAs,
           url: URL.createObjectURL(result.file),
-          fileName: `${baseName(video?.file.name ?? activity.source.fileName ?? 'activity')}-overlay-${plan.width}x${plan.height}-${formatFrameRate(plan.fps)}fps.${madeAs === 'webm' ? 'webm' : 'zip'}`,
+          fileName: `${baseName(video?.file.name ?? activity.source.fileName ?? 'activity')}-overlay-${plan.width}x${plan.height}-${formatFrameRate(plan.fps)}fps.${madeAs === 'webm' ? 'webm' : madeAs === 'mov' ? 'mov' : 'zip'}`,
           fps: plan.fps,
           bySource,
+          timecode: movTimecode(plan.fps, startTimecode) !== undefined,
           notes: result.notes,
           bytes: result.bytes,
           frameCount: result.frameCount,
@@ -451,7 +471,7 @@ export function OverlayExportPanel({
       </h3>
       <p>
         Saves the overlay by itself, transparent where nothing is drawn, to place over your video in an
-        editor: one PNG per frame in a ZIP, or a WebM video where this browser can record one. Your video
+        editor: one PNG per frame in a ZIP, a QuickTime movie of the same frames, or a WebM video where this browser can record one. Your video
         is not changed, and nothing is uploaded.
       </p>
 
@@ -468,6 +488,40 @@ export function OverlayExportPanel({
 
       {support.supported && storageState.status === 'ready' && ready && (
         <>
+          <div className="overlay-controls__field">
+            <label htmlFor={`${id}-editor`}>For</label>
+            <select
+              className="select"
+              id={`${id}-editor`}
+              value={editor}
+              disabled={running}
+              aria-describedby={`${id}-editor-why`}
+              onChange={(event) => chooseEditor(event.target.value as EditorId)}
+            >
+              {EDITORS.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.label}
+                </option>
+              ))}
+            </select>
+            <p className="overlay-controls__hint" id={`${id}-editor-why`} data-testid="editor-why">
+              {editorChoice?.format ? (
+                <>
+                  {editorChoice.why}
+                  {!editorChoice.checked &&
+                    (editorChoice.fromDocs
+                      ? ` From the editor’s documentation; not yet checked in ${editorChoice.label}.`
+                      : ` The editor’s documentation could not be read; not yet checked in ${editorChoice.label}.`)}
+                </>
+              ) : (
+                editorChoice?.why
+              )}
+            </p>
+          </div>
+          {/* The select changes the radios: said, since a screen reader hears a description only on focus. */}
+          <p className="visually-hidden" aria-live="polite">
+            {editorChoice?.format ? `Format set to ${FORMAT_NAMES[format]}.` : ''}
+          </p>
           <fieldset className="editor__modes" disabled={running}>
             <legend className="summary__label">Format</legend>
             <label className="editor__mode">
@@ -475,10 +529,20 @@ export function OverlayExportPanel({
                 type="radio"
                 name={`${id}-format`}
                 value="png"
-                checked={!asWebm}
+                checked={!asWebm && !asMov}
                 onChange={() => setFormat('png')}
               />
               PNG sequence (ZIP)
+            </label>
+            <label className="editor__mode">
+              <input
+                type="radio"
+                name={`${id}-format`}
+                value="mov"
+                checked={asMov}
+                onChange={() => setFormat('mov')}
+              />
+              Transparent MOV (PNG frames)
             </label>
             <label className="editor__mode">
               <input
@@ -557,8 +621,8 @@ export function OverlayExportPanel({
             </p>
           )}
 
-          {video && <TimecodeNote timecode={startTimecode} kind={asWebm ? 'webm' : 'png-sequence'} />}
-          {!asWebm && video && (
+          {video && <TimecodeNote timecode={startTimecode} kind={asWebm ? 'webm' : asMov ? (movTimecode(plan.fps, startTimecode) ? 'mov' : 'mov-without') : 'png-sequence'} />}
+          {!asWebm && !asMov && video && (
             <div className="overlay-controls__field">
               <label className="editor__mode">
                 <input
@@ -622,7 +686,7 @@ export function OverlayExportPanel({
                 onClick={begin}
                 disabled={!fits || nothingOn || noOverlap || insetCheck?.refusal !== undefined || imageProblem !== undefined}
               >
-                {stale ? 'Export again' : asWebm ? 'Export transparent video' : 'Export PNG sequence'}
+                {stale ? 'Export again' : asWebm ? 'Export transparent video' : asMov ? 'Export transparent MOV' : 'Export PNG sequence'}
               </button>
             )}
           </p>
@@ -673,6 +737,14 @@ export function OverlayExportPanel({
           In your editor, set the sequence to {formatFrameRate(phase.fps)} fps and place the first
           frame at the start of the clip;{' '}
           {phase.bySource ? 'the files are named by the source’s own frame numbers.' : 'the frames are numbered from there.'}
+        </p>
+      )}
+      {phase.status === 'done' && phase.format === 'mov' && (
+        <p className="overlay-export__import">
+          In your editor, put the movie on a track above the clip and start it where the clip starts. It
+          is PNG frames with an alpha channel, at {formatFrameRate(phase.fps)} fps
+          {phase.timecode ? ', with a timecode track' : ''}. An editor that does not read it shows no picture
+          or an opaque one; the PNG sequence works in every editor.
         </p>
       )}
       {phase.status === 'done' && phase.format === 'webm' && (
