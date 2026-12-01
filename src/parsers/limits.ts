@@ -1,6 +1,8 @@
 import { ActivityError, type ActivityErrorCode } from '../domain/errors';
 
 export const MAX_ACTIVITY_FILE_BYTES = 32 * 1024 * 1024;
+/** AV-1302 (TD-110). A data log is read in a worker and thinned, so it may be larger: two hours at 100 Hz is about 70 MB. */
+export const MAX_LOG_FILE_BYTES = 128 * 1024 * 1024;
 export const MAX_ACTIVITY_POINTS = 250_000;
 export const MAX_XML_DEPTH = 64;
 export const MAX_XML_ELEMENTS = 2_000_000;

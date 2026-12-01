@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation } from 'react-router-dom';
 import { SettingsIconButton } from '../components/SettingsIconButton';
 import { ToolsMenu } from '../components/ToolsMenu';
 import { SettingsModal } from '../components/SettingsModal';
+import { ColumnMappingDialog } from '../components/ColumnMappingDialog';
 import { SiteFooter } from '../components/SiteFooter';
 import { useActivityStore } from '../state/activityStore';
 import { ROUTES, TOOLS_ITEMS } from './routes';
@@ -121,6 +122,8 @@ export function AppShell() {
         <SiteFooter />
       </div>
 
+      {/* AV-1302 (TD-110). The step a CSV asks for before it opens, on every page that opens files. */}
+      <ColumnMappingDialog />
       {isSettingsOpen && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
     </div>
   );

@@ -4,7 +4,7 @@ import { ActivityError } from '../domain/errors';
 export interface FormatDetection {
   format: ActivitySourceFormat;
   /** How the format was determined, for diagnostics and tests. */
-  via: 'extension' | 'xml-root' | 'signature';
+  via: 'extension' | 'xml-root' | 'signature' | 'content';
 }
 
 /** Bytes read from the head of the file for signature sniffing. */
@@ -28,6 +28,11 @@ const EXTENSION_FORMATS: Record<string, ActivitySourceFormat> = {
   geojson: 'geojson',
   json: 'geojson',
   csv: 'csv',
+  tsv: 'csv',
+  // AV-1302 (TD-110). `.txt` and `.log` are read only when their content is a table, a VBO or NMEA: a
+  // plain text file with that name is not offered a column mapping.
+  vbo: 'vbo',
+  nmea: 'nmea',
   mp4: 'video',
   mov: 'video',
 };
@@ -41,7 +46,16 @@ const EXTENSION_FORMATS: Record<string, ActivitySourceFormat> = {
  * drop zone has nowhere to put. Adding it here would build the thing that task
  * exists to avoid.
  */
-export const SUPPORTED_FORMATS: ActivitySourceFormat[] = ['gpx', 'fit', 'tcx', 'kml'];
+export const SUPPORTED_FORMATS: ActivitySourceFormat[] = ['gpx', 'fit', 'tcx', 'kml', 'csv', 'vbo', 'nmea'];
+
+/** AV-1302. Other extensions a data log goes by: they are read as CSV when their content says so. */
+export const LOG_TEXT_EXTENSIONS = ['tsv', 'txt', 'log'];
+
+/** AV-1302. Proprietary binary logs, refused with how to get a file this app can read. */
+const BINARY_LOG_EXTENSIONS: Record<string, string> = {
+  ld: 'MoTeC i2',
+  xrk: 'AiM Race Studio',
+};
 
 export function extensionOf(fileName: string): string {
   const dot = fileName.lastIndexOf('.');
@@ -70,12 +84,30 @@ export async function detectFormat(file: File): Promise<FormatDetection> {
   const xmlRoot = detectXmlRoot(head);
   if (xmlRoot) return { format: xmlRoot, via: 'xml-root' };
 
-  const byExtension = EXTENSION_FORMATS[extensionOf(file.name)];
+  const extension = extensionOf(file.name);
+  const binaryOwner = BINARY_LOG_EXTENSIONS[extension];
+  if (binaryOwner) {
+    throw new ActivityError(
+      'unsupported_format',
+      `".${extension}" is a ${binaryOwner} binary log, which this app cannot read. In ${binaryOwner}, export the session as CSV and open that file instead.`,
+    );
+  }
+
+  // AV-1302 (TD-110). A data log is told by what it holds before what it is called.
+  const logHead = await readLogHead(file);
+  const logFormat = detectLogFormat(logHead);
+  if (logFormat) return { format: logFormat, via: 'content' };
+
+  const byExtension = EXTENSION_FORMATS[extension];
+  // A name is not enough for a text log when what is inside is binary (a spreadsheet, UTF-16) or nothing.
+  if (['csv', 'vbo', 'nmea'].includes(byExtension ?? '') && (logHead === '\0' || logHead.trim() === '')) {
+    throw new ActivityError('unsupported_format', `"${file.name}" is not a text log: it looks like ${describeContent(logHead)}.`);
+  }
   if (byExtension) return { format: byExtension, via: 'extension' };
 
   throw new ActivityError(
     'unsupported_format',
-    `"${file.name}" is not a recognized activity file.`,
+    `"${file.name}" is not a recognized activity file: it looks like ${describeContent(logHead)}.`,
   );
 }
 
@@ -101,7 +133,7 @@ function unsupportedMessage(format: ActivitySourceFormat): string {
       'support for them is not available yet.';
   }
   return (
-    `${format.toUpperCase()} files are not supported yet. This build reads GPX, FIT, TCX and KML.`
+    `${format.toUpperCase()} files are not supported yet. This build reads GPX, FIT, TCX, KML, CSV, VBO and NMEA.`
   );
 }
 
@@ -163,5 +195,85 @@ export function detectXmlRoot(head: Uint8Array): ActivitySourceFormat | undefine
   if (text.includes('<gpx')) return 'gpx';
   if (text.includes('<trainingcenterdatabase')) return 'tcx';
   if (text.includes('<kml')) return 'kml';
+  return undefined;
+}
+
+/** AV-1302. Enough of a log's start for its sections to be seen: a VBO's comments can run long. */
+const LOG_HEAD_BYTES = 64 * 1024;
+
+async function readLogHead(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.slice(0, LOG_HEAD_BYTES).arrayBuffer());
+  // A binary file has NUL bytes; it is never one of the text logs, and it is said to be binary.
+  if (bytes.includes(0)) return '\0';
+  return new TextDecoder('utf-8', { fatal: false }).decode(bytes).replace(/^\uFEFF/, '');
+}
+
+function describeContent(head: string): string {
+  if (head === '\0') return 'binary data';
+  return head.trim() === '' ? 'an empty file' : 'text that is not a table, a VBO or NMEA log';
+}
+
+/** AV-1302. The checksum of a sentence: XOR of the characters between `$` and `*`, as two hex digits. */
+export function nmeaChecksumOk(line: string): boolean {
+  const match = /^\$([^*]{1,200})\*([0-9A-Fa-f]{2})\s*$/.exec(line);
+  if (!match) return false;
+  let sum = 0;
+  for (const char of match[1]!) sum ^= char.charCodeAt(0);
+  return sum === parseInt(match[2]!, 16);
+}
+
+const NMEA_SENTENCE = /^\$G[PNL][A-Z]{3},/;
+
+/** Fields in a line, a delimiter inside quotes not counting. */
+function countFields(line: string, delimiter: string): number {
+  let count = 1;
+  let quoted = false;
+  for (const char of line) {
+    if (char === '"') quoted = !quoted;
+    else if (char === delimiter && !quoted) count += 1;
+  }
+  return count;
+}
+
+/** AV-1302 (TD-110). The delimiter that gives the same field count, two or more, over the first rows. */
+export function sniffDelimiter(lines: string[]): string | undefined {
+  let best: { delimiter: string; count: number } | undefined;
+  for (const delimiter of [',', ';', '\t']) {
+    const counts = lines.map((line) => countFields(line, delimiter));
+    // The delimiter that splits most, where every row splits the same: a `,` inside `12,5` splits less than the `;` around it.
+    if (counts[0]! >= 2 && counts.every((count) => count === counts[0]) && counts[0]! > (best?.count ?? 0)) {
+      best = { delimiter, count: counts[0]! };
+    }
+  }
+  return best?.delimiter;
+}
+
+/**
+ * AV-1302 (TD-110). VBO by its `[header]` and `[data]`/`[column names]` lines; NMEA by a `$GP`/`$GN`/`$GL`
+ * sentence whose checksum holds, among the first lines; CSV or TSV by a header row (some cell not a number)
+ * and a delimiter that gives every row of the first few the same number of fields.
+ */
+export function detectLogFormat(head: string): 'vbo' | 'nmea' | 'csv' | undefined {
+  if (head === '\0') return undefined;
+  const lines = head.split(/\r?\n/).slice(0, 200).map((line) => line.slice(0, 2000));
+  const trimmed = lines.map((line) => line.trim().toLowerCase());
+  if (trimmed.includes('[header]') && (trimmed.includes('[data]') || trimmed.includes('[column names]'))) {
+    return 'vbo';
+  }
+  const first = lines.filter((line) => line.trim() !== '').slice(0, 20);
+  if (first.some((line) => NMEA_SENTENCE.test(line) && nmeaChecksumOk(line.trim()))) return 'nmea';
+  const rows = first.slice(0, 6);
+  if (rows.length >= 2) {
+    const delimiter = sniffDelimiter(rows);
+    const header = delimiter ? rows[0]!.split(delimiter) : [];
+    const isNumber = (cell: string) => {
+      const bare = cell.trim().replace(/^"(.*)"$/, '$1').trim();
+      return bare !== '' && Number.isFinite(Number(bare.replace(',', '.')));
+    };
+    // A header row of names, then rows that hold numbers: prose and JSON lines can match the field counts and still are not a log.
+    if (delimiter && header.some((cell) => cell.trim() !== '' && !isNumber(cell)) && rows.slice(1).some((row) => row.split(delimiter).some(isNumber))) {
+      return 'csv';
+    }
+  }
   return undefined;
 }

@@ -1,5 +1,5 @@
 import type { Activity, ActivityPoint, Coordinate } from '../domain/activity';
-import { toValidCoordinate } from '../domain/activity';
+import { hasRelativeTime, toValidCoordinate } from '../domain/activity';
 import { deriveGForces, deriveSpeed } from '../domain/series';
 import { computeDistance, elevationClimb } from '../domain/stats';
 import { findClimbs } from '../domain/climbs';
@@ -851,7 +851,9 @@ export function buildOverlayTimeline(
 
   // Video time `t` is `anchor + t` on the wall clock; the activity then shows
   // `anchor + t - offset`, expressed as seconds since its first point.
-  const anchorMs = options.video?.start?.getTime();
+  // AV-1302 (TD-110). A log with no date has no wall clock to meet the video's, so it is placed as against a video with none.
+  const relative = hasRelativeTime(activity);
+  const anchorMs = relative ? undefined : options.video?.start?.getTime();
   const anchorSeconds =
     typeof anchorMs === 'number' && Number.isFinite(anchorMs) ? (anchorMs - firstMs) / 1000 : 0;
   const warp = options.video?.warp;
@@ -881,6 +883,8 @@ export function buildOverlayTimeline(
   for (const { id, read } of sources) {
     if (points.some((timedPoint) => read(timedPoint) !== undefined)) available.add(id);
   }
+  // AV-1302 (TD-110). No time of day for a log that states no date.
+  if (hasRelativeTime(activity)) available.delete(ID_CLOCK);
   // AV-1036. The climb figures are offered wherever there is elevation and distance to find a climb by; between climbs they have no value and are not drawn.
   for (const id of ['metric:climbDistanceLeft', 'metric:climbHeightLeft']) {
     if (available.has('metric:elevation') && available.has('metric:distance')) available.add(id);
@@ -1096,7 +1100,7 @@ export function buildOverlayTimeline(
     }
     if (!narrow) {
       values[ID_STOPWATCH] = Math.max(0, seconds - cutStartActivitySeconds);
-      values[ID_CLOCK] = startEpochSeconds + seconds;
+      if (!relative) values[ID_CLOCK] = startEpochSeconds + seconds;
     }
 
     let position: Coordinate | undefined;

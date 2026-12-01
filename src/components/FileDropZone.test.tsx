@@ -36,7 +36,7 @@ describe('FileDropZone (AV-102)', () => {
     render(<FileDropZone onFile={onFile} />);
 
     fireEvent.drop(screen.getByRole('button'), {
-      dataTransfer: { files: [fixtureFile('not-gpx.txt', 'text/plain')] },
+      dataTransfer: { files: [new File(['x'], 'notes.docx')] },
     });
 
     expect(onFile).not.toHaveBeenCalled();
@@ -83,3 +83,16 @@ describe('FileDropZone (AV-102)', () => {
     expect(onFile).not.toHaveBeenCalled();
   });
 });
+
+describe('FileDropZone and data logs (AV-1302)', () => {
+  it('offers CSV, VBO and NMEA, and takes .tsv, .txt and .log files by their content', async () => {
+    const onFile = vi.fn();
+    render(<FileDropZone onFile={onFile} />);
+    expect(screen.getByTestId('file-input')).toHaveAttribute('accept', expect.stringMatching(/\.csv.*\.vbo.*\.nmea.*\.tsv.*\.txt.*\.log/));
+    for (const name of ['a.vbo', 'b.nmea', 'c.tsv', 'd.log']) {
+      await userEvent.upload(screen.getByTestId('file-input'), new File(['x'], name));
+    }
+    expect(onFile).toHaveBeenCalledTimes(4);
+  });
+});
+

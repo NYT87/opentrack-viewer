@@ -593,14 +593,14 @@ describe('a file dropped on an open activity replaces it (TD-056)', () => {
     render(<App />);
     await loadFixture('route-with-elevation.gpx');
 
-    drop(new File(['hello'], 'notes.txt', { type: 'text/plain' }));
+    drop(new File(['hello'], 'notes.docx'));
     expect(document.querySelector('.viewer [role="status"][aria-live="polite"]')).toHaveTextContent(
-      '"notes.txt" is not supported. Choose a GPX, FIT, TCX or KML file.',
+      '"notes.docx" is not supported. Choose a GPX, FIT, TCX, KML, CSV, VBO or NMEA file.',
     );
     expect(useActivityStore.getState().activity?.source.fileName).toBe('route-with-elevation.gpx');
     // Said on the page too, not only to a screen reader.
     expect(document.querySelector('.viewer__notice')).toHaveTextContent(
-      /"notes\.txt" is not supported\. .* The open activity is unchanged\./,
+      /"notes\.docx" is not supported\. .* The open activity is unchanged\./,
     );
   });
 });

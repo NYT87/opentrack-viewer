@@ -871,3 +871,26 @@ describe('distance and height to the top of a climb (AV-1036)', () => {
     expect(canSmooth({ kind: 'metric', metric: 'climbHeightLeft' })).toBe(false);
   });
 });
+
+describe('a log that states no date (AV-1302, TD-110)', () => {
+  const log = () => {
+    const activity = makeActivity([0, 1, 2, 3, 4, 5].map((s) => ({ time: new Date(s * 1000), lat: 10 + s * 0.0001, lon: 20, speedMetersPerSecond: 20 })));
+    activity.warnings.push({ code: 'log_time_relative', message: 'This log states no date, so its times count from its start.', severity: 'info' });
+    return activity;
+  };
+
+  it('is placed from its own start, never against the video’s clock, and shows no time of day', () => {
+    const timeline = buildOverlayTimeline(log(), { video: { durationSeconds: 4, start: new Date('2024-06-01T09:00:00Z') } });
+    expect(timeline.alignment).toMatchObject({ anchoredBy: 'activityStart', videoStartInActivity: 0, overlaps: true });
+    expect(timeline.available.has('metric:clock')).toBe(false);
+    expect(timeline.sampleAt(1)?.values['metric:clock']).toBeUndefined();
+    expect(timeline.sampleAt(1)?.values['metric:speed']).toBeCloseTo(20);
+  });
+
+  it('a dated activity is still placed by the video’s clock', () => {
+    const dated = makeActivity([0, 1, 2].map((s) => ({ time: at(s), lat: 10, lon: 20 })));
+    const timeline = buildOverlayTimeline(dated, { video: { durationSeconds: 2, start: at(1) } });
+    expect(timeline.alignment).toMatchObject({ anchoredBy: 'videoClock', videoStartInActivity: 1 });
+    expect(timeline.available.has('metric:clock')).toBe(true);
+  });
+});

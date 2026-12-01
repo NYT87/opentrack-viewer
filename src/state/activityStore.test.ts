@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useActivityStore } from './activityStore';
+import { ActivityError } from '../domain/errors';
 import { parseActivityFile } from '../parsers';
 import { makeActivity } from '../test/helpers/activity';
 
@@ -66,5 +67,31 @@ describe('setSport (AV-1301)', () => {
   it('does nothing when no activity is open', () => {
     useActivityStore.getState().setSport('motorsport');
     expect(useActivityStore.getState().activity).toBeUndefined();
+  });
+});
+
+describe('stopping a data log (AV-1302)', () => {
+  it('reports progress, and stopping returns the viewer to empty, not to an error', async () => {
+    let signal: AbortSignal | undefined;
+    parse.mockImplementationOnce((_file, options) => {
+      signal = options?.signal;
+      options?.onProgress?.(0.4);
+      return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(new ActivityError('extraction_cancelled', 'stopped'))));
+    });
+    const loading = useActivityStore.getState().loadFile(file);
+    expect(useActivityStore.getState().readProgress).toBe(0.4);
+    useActivityStore.getState().stopLoad();
+    await loading;
+    expect(signal!.aborted).toBe(true);
+    expect(useActivityStore.getState()).toMatchObject({ status: 'empty', error: undefined, readProgress: undefined });
+  });
+
+  it('aborts the read of a file a newer one replaces', async () => {
+    let first: AbortSignal | undefined;
+    parse.mockImplementationOnce((_file, options) => { first = options?.signal; return new Promise(() => undefined); });
+    void useActivityStore.getState().loadFile(file);
+    parse.mockImplementationOnce(() => new Promise(() => undefined));
+    void useActivityStore.getState().loadFile(file);
+    expect(first!.aborted).toBe(true);
   });
 });

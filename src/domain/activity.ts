@@ -14,6 +14,9 @@ export type ActivitySourceFormat =
   | 'kml'
   | 'geojson'
   | 'csv'
+  /** AV-1302 (TD-110). A Racelogic VBO file and an NMEA 0183 log. */
+  | 'vbo'
+  | 'nmea'
   /** An MP4/MOV that carries GoPro GPMF telemetry (`AV-902`). */
   | 'gopro'
   /** An MP4/MOV with no telemetry this app can use — a video, and only that. */
@@ -412,6 +415,14 @@ export function toValidCoordinate(lat: unknown, lon: unknown): Coordinate | unde
 }
 
 /** True when the point carries a finite, in-range WGS84 coordinate pair. */
+/**
+ * AV-1302 (TD-110). Whether the activity's times count from its own start rather than a stated date:
+ * a log with no date is read as if it began at the epoch. Its clock means nothing on the wall, so it
+ * is never lined up against a video's clock nor written as a time of day.
+ */
+export const hasRelativeTime = (activity: Pick<Activity, 'warnings'>): boolean =>
+  activity.warnings.some((warning) => warning.code === 'log_time_relative');
+
 export function hasValidLocation(
   point: ActivityPoint,
 ): point is ActivityPoint & { lat: number; lon: number } {

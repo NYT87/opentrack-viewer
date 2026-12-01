@@ -129,7 +129,7 @@ describe('arriving with nothing: direct entry and reload (AV-1102)', () => {
     expect(within(empty).getByRole('button', { name: 'Start a blank track' })).toBeInTheDocument();
     expect(screen.getByTestId('track-input')).toHaveAttribute(
       'accept',
-      '.gpx,.fit,.tcx,.kml',
+      '.gpx,.fit,.tcx,.kml,.csv,.vbo,.nmea,.tsv,.txt,.log',
     );
     expect(screen.queryByRole('region', { name: 'Planned track' })).not.toBeInTheDocument();
     expect(useRouteDraftStore.getState().draft).toBeUndefined();
@@ -1100,8 +1100,8 @@ describe('appending another track (AV-1106)', () => {
     await startWithGpx();
     const held = draft();
     // The picker's accept list would hide it; a drop does not, so the page's own check is what is tested.
-    await userEvent.setup({ applyAccept: false }).upload(screen.getByTestId('track-input'), new File(['a,b'], 'route.csv', { type: 'text/csv' }));
-    expect(await screen.findByText(/"route\.csv" is not supported/)).toBeInTheDocument();
+    await userEvent.setup({ applyAccept: false }).upload(screen.getByTestId('track-input'), new File(['a,b'], 'route.docx'));
+    expect(await screen.findByText(/"route\.docx" is not supported/)).toBeInTheDocument();
     expect(draft()).toBe(held);
   });
 
