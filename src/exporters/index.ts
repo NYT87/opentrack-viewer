@@ -1,4 +1,5 @@
 import {
+  hasRelativeTime,
   hasValidLocation,
   type Activity,
   type ActivityPoint,
@@ -198,7 +199,14 @@ export async function exportActivity(
     mimeType: definition.mimeType,
     // AV-1024 (TD-093). An export says whether it holds cleaned data: the clean-up's own notes ride
     // along. An activity that was not cleaned has none, so nothing changes for it.
-    warnings: [...warnings, ...source.activity.warnings.filter((warning) => warning.code.startsWith('cleanup_'))],
+    warnings: [
+      ...warnings,
+      ...source.activity.warnings.filter((warning) => warning.code.startsWith('cleanup_')),
+      // AV-1302 (TD-110). A log with no date is written from 1 January 1970: only the gaps between its times are real.
+      ...(hasRelativeTime(activity)
+        ? [{ code: 'export_time_relative', severity: 'warning' as const, message: 'This log states no date, so its times are written from 1 January 1970: only the time between them is real. Another app will show it as a 1970 activity.' }]
+        : []),
+    ],
   };
 }
 

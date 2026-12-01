@@ -92,3 +92,33 @@ describe('the speed written is held to the activity’s own sport (TD-109)', () 
     expect(buildTcx(withSpeed('motorsport', 60)).xml).toContain('<ns3:Speed>60</ns3:Speed>');
   });
 });
+
+describe('exporting a log that states no date (AV-1302, TD-110)', () => {
+  const sentence = (body: string) => {
+    let sum = 0;
+    for (const char of body) sum ^= char.charCodeAt(0);
+    return `$${body}*${sum.toString(16).toUpperCase().padStart(2, '0')}`;
+  };
+  const gga = (second: number, minutes: string) => sentence(`GPGGA,12000${second}.00,4000.${minutes},N,00300.0000,W,1,08,1.0,600.0,M,0.0,M,,`);
+  const dateless = async () => {
+    const { parseActivityFile } = await import('../parsers');
+    const file = new File([[gga(0, '0000'), gga(1, '0100'), gga(2, '0200')].join('\r\n')], 'gga.nmea');
+    return (await parseActivityFile(file)).activity;
+  };
+  const relative = (warnings: { code: string; message: string }[]) => warnings.find((warning) => warning.code === 'export_time_relative');
+
+  it('says in GPX and TCX that the 1970 times are not real dates, and FIT refuses with that reason', async () => {
+    const activity = await dateless();
+    for (const format of ['gpx', 'tcx'] as const) {
+      const result = await exportActivity(activity, { format });
+      expect(await result.blob.text()).toContain('1970-01-01T00:00:00');
+      expect(relative(result.warnings)?.message).toMatch(/states no date.*1 January 1970/);
+    }
+    await expect(exportActivity(activity, { format: 'fit' })).rejects.toThrow(/this log states no date/);
+  });
+
+  it('adds no such note to a dated activity', async () => {
+    const result = await exportActivity(drive({}), { format: 'gpx' });
+    expect(relative(result.warnings)).toBeUndefined();
+  });
+});
