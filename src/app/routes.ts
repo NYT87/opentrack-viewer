@@ -8,6 +8,8 @@ export const ROUTES = {
   viewer: '/viewer',
   /** A routed page, not a modal: legal documents need a stable link (AV-008). */
   terms: '/terms',
+  /** What the app keeps and what map providers see; routed beside the terms. */
+  privacy: '/privacy',
   /**
    * AV-907. Video telemetry has a route of its own rather than sharing the
    * viewer's drop zone: reading a multi-gigabyte file needs progress and a way

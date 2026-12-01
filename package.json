@@ -2,6 +2,7 @@
   "name": "@nyt87/opentrack-viewer",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Open GPX, FIT and TCX activity files locally in your browser. No upload, no account, no backend.",
   "homepage": "https://nyt87.github.io/opentrack-viewer/",
   "repository": {
