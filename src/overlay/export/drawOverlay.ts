@@ -1,11 +1,14 @@
 import type { Activity } from '../../domain/activity';
 import type { UnitSystem } from '../../domain/units';
 import { BASE_FONT_CQW } from '../presets';
-import { projectProfile, type ProjectedProfile } from '../elevationProfile';
+import { climbShading, climbToTopText, projectProfile, type ProjectedProfile } from '../elevationProfile';
+import { findClimbs } from '../../domain/climbs';
+import { computeDistance } from '../../domain/stats';
 import type { ProjectedSeries } from '../series';
 import { projectRoute, type ProjectedRoute } from '../routeProjection';
 import { keptRoute, markerVisible, sampleActivityMs } from '../privacyTrim';
 import { FIGURE_MIN_TOP_EMS, figureLayout, haloShadow } from '../figureLayout';
+import { fontStack } from '../fonts';
 import { drawShape } from '../shapes';
 import { createInsetModels } from '../insetCamera';
 import { drawInset, drawInsetBorder, insetPath, type InsetMapSource } from './drawInset';
@@ -21,7 +24,7 @@ import {
   type PersonalFigures,
   type ResolvedOverlayComponent,
 } from '../template';
-import type { OverlayTimeline } from '../timeline';
+import type { OverlaySample, OverlayTimeline } from '../timeline';
 import { DEFAULT_CHART } from '../template';
 import { visibilityAt } from '../visibility';
 import { imageRect } from '../imageSetting';
@@ -179,6 +182,13 @@ export function createOverlayRenderer(input: OverlayRendererInput): OverlayRende
     return profile;
   };
 
+  // AV-1036 (TD-108). The climbs the profile marks, found once from the same points the profile is drawn from.
+  let profileShading: ReturnType<typeof climbShading> | undefined;
+  const shadingOf = (projected: ProjectedProfile) => {
+    profileShading ??= activity ? climbShading(projected, findClimbs(activity.points, computeDistance(activity.points).cumulativeMeters)) : [];
+    return profileShading;
+  };
+
   // TD-088 (TD-086). The time in each zone, one accumulator for each zones component drawn, kept for this renderer's life.
   const zoneTimesOf = createZoneTimes(timeline);
 
@@ -290,7 +300,7 @@ export function createOverlayRenderer(input: OverlayRendererInput): OverlayRende
   }
 
   /** AV-1211. The profile as the preview's `ElevationProfile` draws it: a soft fill, the line, and the cursor. */
-  function drawProfile(ctx: OverlayContext2D, box: Box, ready: Ready): void {
+  function drawProfile(ctx: OverlayContext2D, box: Box, ready: Ready, em: number, sample: OverlaySample): void {
     const projected = profileOf();
     if (!projected) return;
     const px = (x: number) => box.x + x * box.w;
@@ -303,6 +313,21 @@ export function createOverlayRenderer(input: OverlayRendererInput): OverlayRende
       lineAlpha: 0.9,
       lineWidth: Math.max(1, 0.025 * box.h),
     });
+    // AV-1036 (TD-108). Each climb's stretch shaded in the accent colour, under the line.
+    const marking = ready.component.elevationProfile?.climbs === true;
+    if (marking) {
+      ctx.fillStyle = ready.style.accentColor;
+      ctx.globalAlpha = 0.3;
+      for (const shape of shadingOf(projected)) {
+        ctx.beginPath();
+        shape.forEach(([x, y], index) => (index === 0 ? ctx.moveTo(px(x), py(y)) : ctx.lineTo(px(x), py(y))));
+        ctx.lineTo(px(shape[shape.length - 1]![0]), box.y + box.h);
+        ctx.lineTo(px(shape[0]![0]), box.y + box.h);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
     const progress = ready.fraction ?? 0;
     ctx.fillStyle = ready.style.accentColor;
     ctx.fillRect(px(progress) - Math.max(1, 0.01 * box.h), box.y, Math.max(2, 0.02 * box.h), box.h);
@@ -311,6 +336,30 @@ export function createOverlayRenderer(input: OverlayRendererInput): OverlayRende
       ctx.beginPath();
       ctx.arc(px(point[0]), py(point[1]), 0.06 * box.h, 0, Math.PI * 2);
       ctx.fill();
+    }
+    // While the moment is on a climb: what is left to its top, beside the cursor, on the side with room (the box clips it).
+    const distanceLeft = sample.values['metric:climbDistanceLeft'];
+    const heightLeft = sample.values['metric:climbHeightLeft'];
+    if (marking && distanceLeft !== undefined && heightLeft !== undefined) {
+      const text = climbToTopText(distanceLeft, heightLeft, ready.component.unitMode === 'auto' ? units : ready.component.unitMode);
+      const size = Math.min(0.45 * em, 0.3 * box.h);
+      const gap = 0.02 * box.h + size * 0.5;
+      const shadow = needsHalo(ready.style) ? haloShadow(ready.component.figure) : undefined;
+      ctx.save();
+      ctx.font = `${size}px ${fontStack(ready.style.fontFamily)}`;
+      ctx.fillStyle = ready.style.textColor;
+      ctx.textBaseline = 'top';
+      if (shadow) {
+        ctx.shadowColor = shadow;
+        ctx.shadowBlur = 0.2 * em;
+      }
+      const textWidth = ctx.measureText(text).width;
+      const onRight = px(progress) + gap + textWidth <= box.x + box.w;
+      // Kept whole inside the box: a box too narrow for it on either side loses the end, never the start.
+      const left = Math.max(box.x, Math.min(onRight ? px(progress) + gap : px(progress) - gap - textWidth, box.x + box.w - textWidth));
+      ctx.textAlign = 'left';
+      ctx.fillText(text, left, box.y + 0.06 * box.h);
+      ctx.restore();
     }
   }
 
@@ -437,7 +486,7 @@ export function createOverlayRenderer(input: OverlayRendererInput): OverlayRende
         } else if (component.type === 'routeInset') {
           drawRoute(ctx, box, ready, sample);
         } else if (component.type === 'elevationProfile') {
-          drawProfile(ctx, box, ready);
+          drawProfile(ctx, box, ready, em, sample);
         } else if (component.type === 'zones') {
           // The time in each zone is a pass over the activity, made once for these bounds and then looked up (`createZoneTimes`, kept with this renderer: TD-088).
           const resolved = ready.zones;

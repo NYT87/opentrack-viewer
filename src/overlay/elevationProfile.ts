@@ -1,5 +1,7 @@
 import type { Activity } from '../domain/activity';
-import { MAX_SERIES_COLUMNS, projectSeries, type ProjectedSeries } from './series';
+import type { Climb } from '../domain/climbs';
+import { formatDistance, formatElevation, type UnitSystem } from '../domain/units';
+import { MAX_SERIES_COLUMNS, projectSeries, type ProjectedSeries, type SeriesPoint } from './series';
 
 /**
  * AV-1211. An activity's elevation, fitted into a unit box for the elevation
@@ -21,4 +23,29 @@ export const MAX_PROFILE_COLUMNS = MAX_SERIES_COLUMNS;
 /** The profile of `activity`, or `undefined` when it has no two places with an elevation along it. */
 export function projectProfile(activity: Activity): ProjectedProfile | undefined {
   return projectSeries(activity, (index) => activity.points[index]!.elevationMeters, 'distance', { fallbackToTime: true });
+}
+
+/**
+ * AV-1036 (TD-108). The line's stretch under each climb, as closed-area outlines for the shading: the
+ * runs' points from the climb's start to its top on the profile's own distance axis. Empty where the profile is along time (no distance, so no climbs to place).
+ */
+export function climbShading(profile: ProjectedProfile, climbs: Climb[]): SeriesPoint[][] {
+  if (profile.axis !== 'distance' || profile.last <= profile.first) return [];
+  const span = profile.last - profile.first;
+  const shapes: SeriesPoint[][] = [];
+  for (const climb of climbs) {
+    const from = (climb.startDistance - profile.first) / span;
+    const to = (climb.topDistance - profile.first) / span;
+    for (const run of profile.runs) {
+      const inside = run.filter(([x]) => x >= from && x <= to);
+      if (inside.length < 2) continue;
+      shapes.push(inside);
+    }
+  }
+  return shapes;
+}
+
+/** AV-1036. What the profile writes beside the cursor on a climb: "1.20 km · 85 m to the top". */
+export function climbToTopText(distanceLeftMeters: number, heightLeftMeters: number, units: UnitSystem): string {
+  return `${formatDistance(distanceLeftMeters, units)} · ${formatElevation(heightLeftMeters, units)} to the top`;
 }

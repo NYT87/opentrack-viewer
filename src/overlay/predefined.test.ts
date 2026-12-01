@@ -93,6 +93,8 @@ describe('the registry of predefined components (AV-1016)', () => {
       'Highest elevation so far',
       'Stopwatch',
       'Clock',
+      'Distance to the top',
+      'Height to the top',
       'Compass',
       'Elevation profile',
       'Progress bar',
@@ -161,6 +163,27 @@ describe('the registry of predefined components (AV-1016)', () => {
     expect(one('running.heart-rate-zones').zones!.zones).toHaveLength(5);
     expect(one('cycling.climb').source).toEqual({ kind: 'metric', metric: 'climb' });
     expect(one('any.elevation-profile').type).toBe('elevationProfile');
+    // AV-1036. The predefined profiles mark the climbs; the figures are ordinary ones.
+    expect(one('any.elevation-profile').elevationProfile).toEqual({ climbs: true });
+    expect(one('cycling.elevation-profile').elevationProfile).toEqual({ climbs: true });
+    expect(one('any.climb-distance-left').source).toEqual({ kind: 'metric', metric: 'climbDistanceLeft' });
+    expect(one('any.climb-height-left').source).toEqual({ kind: 'metric', metric: 'climbHeightLeft' });
+  });
+
+  it('marks the climbs on a profile from a sport’s layout, and not on a plain one from the Add list (AV-1036)', () => {
+    const timeline = timelineOf(full());
+    expect(newCanvasComponent(canvasTemplate([]), 'elevationProfile', SIZES[0]!, timeline).elevationProfile).toBeUndefined();
+    for (const sport of ['cycling', 'running'] as const) {
+      const profile = componentsFromSportLayout(sport, timeline, SIZES[0]!).find((component) => component.type === 'elevationProfile');
+      expect(profile?.elevationProfile).toEqual({ climbs: true });
+    }
+  });
+
+  it('offers the two climb figures with elevation and distance, and disabled with the reason without (AV-1036)', () => {
+    const offered = (activity: Activity) => canvasElementChoices(timelineOf(activity), still(activity)).filter((choice) => /climb-(distance|height)-left/.test(choice.key));
+    const withBoth = offered(full());
+    expect(withBoth.map((choice) => [choice.label, choice.group, choice.available])).toEqual([['Distance to the top (Any sport)', 'Any sport', true], ['Height to the top (Any sport)', 'Any sport', true]]);
+    for (const choice of offered(full(['elevationMeters']))) expect(choice).toMatchObject({ available: false, reason: expect.stringContaining('elevation and distance') });
   });
 
   it('builds through the canvas’s own adding, with a fresh id each time', () => {
@@ -178,7 +201,7 @@ describe('the registry of predefined components (AV-1016)', () => {
     const of = (id: string) => choices.find((choice) => choice.key === `predefined:${id}`)!;
     expect(choices.filter((choice) => choice.group === 'Cycling')).toHaveLength(16);
     expect(choices.filter((choice) => choice.group === 'Running')).toHaveLength(7);
-    expect(choices.filter((choice) => choice.group === 'Any sport')).toHaveLength(11);
+    expect(choices.filter((choice) => choice.group === 'Any sport')).toHaveLength(13);
     expect(of('cycling.speed')).toMatchObject({ available: true, group: 'Cycling' });
     expect(of('cycling.power-3s')).toMatchObject({ available: false, reason: 'This activity has no power.' });
     expect(of('cycling.gradient')).toMatchObject({ available: false, reason: expect.stringContaining('This activity has no gradient') });

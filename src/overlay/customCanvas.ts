@@ -128,6 +128,9 @@ export const FIGURE_NAMES: Record<OverlayMetricKey, string> = {
   temperature: 'Temperature',
   grade: 'Grade',
   climb: 'Climb so far',
+  // AV-1036 (TD-108).
+  climbDistanceLeft: 'Distance to the top',
+  climbHeightLeft: 'Height to the top',
   heading: 'Heading',
   // AV-1025 (TD-094).
   maxSpeed: 'Max speed so far',
@@ -164,6 +167,9 @@ const LIVE_FIGURES: readonly { metric: OverlayMetricKey; label: string; missing:
     ['elevation', 'Elevation'],
     // AV-1016. The elevation gained so far.
     ['climb', 'Climb so far'],
+    // AV-1036 (TD-108). Counted down on a climb; no value, so not drawn, between climbs.
+    ['climbDistanceLeft', 'Distance to the top'],
+    ['climbHeightLeft', 'Height to the top'],
     // AV-1019. The direction of travel, as a figure; the compass draws it.
     ['heading', 'Heading'],
     ['heartRate', 'Heart rate'],
@@ -676,6 +682,8 @@ const WIDEST_VALUE: Record<OverlayMetricKey, number> = {
   elapsed: 35_999,
   moving: 35_999,
   climb: 9999,
+  climbDistanceLeft: 99_999,
+  climbHeightLeft: 9999,
   heading: 359,
   // AV-1025. A stopwatch grows with the video, as the elapsed time does; a clock is a time of day in September 2026.
   maxSpeed: 20,

@@ -15,6 +15,8 @@ function recordingContext() {
     font: '10px sans-serif',
     fillStyle: '#000',
     globalAlpha: 1,
+    // AV-1036. A fixed width per character.
+    measureText: (text: string) => ({ width: text.length * 6 }),
   };
   const record = (op: string) => (...args: unknown[]) => {
     calls.push({ op, args, font: String(state.font), fillStyle: state.fillStyle });
@@ -62,7 +64,7 @@ function render(options: {
   return { ...recording, template, width, height };
 }
 
-const texts = (calls: ReturnType<typeof render>) => calls.ops('fillText').map((call) => String(call.args[0]));
+const texts = (calls: Pick<ReturnType<typeof render>, 'ops'>) => calls.ops('fillText').map((call) => String(call.args[0]));
 
 describe('drawing the overlay on a canvas (AV-1006)', () => {
   it('starts every frame by clearing to transparent, and never paints a backdrop', () => {
@@ -316,5 +318,72 @@ describe('components shown for part of the video (AV-1029, TD-101)', () => {
     expect(ids()).toEqual(['m']);
     expect(ids({ from: 8 })).toEqual([]);
     expect(ids({ from: 8, to: 9 })).toEqual([]);
+  });
+});
+
+describe('the profile’s climbs (AV-1036)', () => {
+  // 11 points 100 m apart, one a second: flat, then 40 m up over 400 m (points 2 to 6), then down 20 m.
+  const climbing = makeActivity(
+    [100, 100, 100, 110, 120, 130, 140, 120, 120, 120, 120].map((elevationMeters, i) => ({ time: at(i), distanceMeters: i * 100, elevationMeters })),
+  );
+  const timeline = buildOverlayTimeline(climbing, { video: { durationSeconds: 10 } });
+  const profile = (climbs: boolean): OverlayTemplate => ({
+    version: OVERLAY_TEMPLATE_VERSION,
+    name: 'Profile',
+    style: { ...DEFAULT_OVERLAY_STYLE, accentColor: '#ff3366', textColor: '#eeeeee' },
+    components: [
+      {
+        id: 'profile',
+        type: 'elevationProfile',
+        visible: true,
+        rect: { x: 0.1, y: 0.7, width: 0.5, height: 0.2 },
+        unitMode: 'auto',
+        style: {},
+        ...(climbs ? { elevationProfile: { climbs: true } } : {}),
+      },
+    ],
+  });
+  const draw = (template: OverlayTemplate, seconds: number, units: 'metric' | 'imperial' = 'metric') => {
+    const recording = recordingContext();
+    createOverlayRenderer({ template, timeline, activity: climbing, units, width: 1000, height: 500 }).drawFrame(recording.ctx, seconds);
+    return recording;
+  };
+  /** The shading is the accent-coloured fill of a path closed under the line (the line's own area is the text colour). */
+  const shading = (drawn: ReturnType<typeof draw>) => drawn.calls.filter((call, i) => call.op === 'fill' && drawn.calls[i - 1]?.op === 'closePath' && call.fillStyle === '#ff3366');
+
+  it('shades each climb’s stretch under the line in the accent colour, and writes how far to the top beside the cursor', () => {
+    const drawn = draw(profile(true), 4);
+    // The box is x 100..600 px; the climb is from 2/10 to 6/10 of the way along.
+    const fills = shading(drawn);
+    expect(fills).toHaveLength(1);
+    const edges = drawn.calls.slice(0, drawn.calls.indexOf(fills[0]!)).filter((call) => call.op === 'moveTo' || call.op === 'lineTo').slice(-7);
+    expect(edges[0]!.args[0]).toBeCloseTo(100 + 0.2 * 500, 0);
+    expect(edges[4]!.args[0]).toBeCloseTo(100 + 0.6 * 500, 0);
+    expect(texts(drawn)).toEqual(['200 m · 20 m to the top']);
+    expect(drawn.ops('fillText')[0]!.fillStyle).toBe('#eeeeee');
+  });
+
+  it('writes the text in the reader’s units and keeps it inside the box', () => {
+    expect(texts(draw(profile(true), 2, 'imperial'))).toEqual(['0.25 mi · 131 ft to the top']);
+    // The stub measures 6 px a character: 23 characters here, 138 px, in a box from 100 to 600 px.
+    for (const seconds of [2, 4, 6]) {
+      const text = draw(profile(true), seconds).ops('fillText')[0]!;
+      const width = String(text.args[0]).length * 6;
+      expect(Number(text.args[1])).toBeGreaterThanOrEqual(100);
+      expect(Number(text.args[1]) + width).toBeLessThanOrEqual(600);
+    }
+    // A box too narrow for the text on either side of the cursor starts it at the box's edge.
+    const narrow = profile(true);
+    narrow.components[0]!.rect = { x: 0.1, y: 0.7, width: 0.2, height: 0.2 };
+    const text = draw(narrow, 4).ops('fillText')[0]!;
+    expect(Number(text.args[1])).toBe(100);
+  });
+
+  it('draws neither the shading nor the text off a climb, nor without the option', () => {
+    expect(texts(draw(profile(true), 8))).toEqual([]);
+    expect(texts(draw(profile(false), 4))).toEqual([]);
+    expect(shading(draw(profile(false), 4))).toEqual([]);
+    // The shading belongs to the climb, wherever the moment is.
+    expect(shading(draw(profile(true), 8))).toHaveLength(1);
   });
 });

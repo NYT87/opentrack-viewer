@@ -817,3 +817,57 @@ describe('time-lapse and TimeWarp footage (AV-1027, TD-099)', () => {
     expect(plain.alignment?.warp).toBeUndefined();
   });
 });
+
+describe('distance and height to the top of a climb (AV-1036)', () => {
+  const T = Date.parse('2024-01-01T10:00:00Z');
+  /** A point every 100 m and every second. */
+  const along = (elevations: (number | undefined)[], extra: (i: number) => object = () => ({})) =>
+    makeActivity(elevations.map((elevationMeters, i) => ({ time: new Date(T + i * 1000), distanceMeters: i * 100, elevationMeters, ...extra(i) })));
+  const left = (timeline: ReturnType<typeof buildOverlayTimeline>, t: number) => [
+    timeline.sampleAt(t)?.values['metric:climbDistanceLeft'],
+    timeline.sampleAt(t)?.values['metric:climbHeightLeft'],
+  ];
+  // Flat to 2, up 40 m over 400 m to 6, then down 20 m, flat.
+  const elevations = [100, 100, 100, 110, 120, 130, 140, 120, 120];
+  const timeline = buildOverlayTimeline(along(elevations), { video: { durationSeconds: 8 } });
+
+  it('counts down to 0 from the climb’s start to its top, and has no value before or after', () => {
+    expect(left(timeline, 0)).toEqual([undefined, undefined]);
+    expect(left(timeline, 2)).toEqual([400, 40]);
+    expect(left(timeline, 4)).toEqual([200, 20]);
+    expect(left(timeline, 4.5)).toEqual([150, 15]);
+    expect(left(timeline, 6)).toEqual([0, 0]);
+    expect(left(timeline, 7)).toEqual([undefined, undefined]);
+    expect(left(timeline, 8)).toEqual([undefined, undefined]);
+  });
+
+  it('is offered with elevation and distance even where the activity has no climb', () => {
+    const rolling = buildOverlayTimeline(along([100, 105, 100, 106, 100, 105]), { video: { durationSeconds: 5 } });
+    expect(rolling.available.has('metric:climbDistanceLeft')).toBe(true);
+    expect(rolling.available.has('metric:climbHeightLeft')).toBe(true);
+    expect(left(rolling, 2)).toEqual([undefined, undefined]);
+    expect(timeline.available.has('metric:climbHeightLeft')).toBe(true);
+  });
+
+  it('is not offered without elevation, or without a distance', () => {
+    const noElevation = buildOverlayTimeline(along(elevations.map(() => undefined)), { video: { durationSeconds: 8 } });
+    expect(noElevation.available.has('metric:climbDistanceLeft')).toBe(false);
+    const noDistance = buildOverlayTimeline(
+      makeActivity(elevations.map((elevationMeters, i) => ({ time: new Date(T + i * 1000), elevationMeters }))),
+      { video: { durationSeconds: 8 } },
+    );
+    expect(noDistance.available.has('metric:climbHeightLeft')).toBe(false);
+    expect(noDistance.available.has('metric:climbDistanceLeft')).toBe(false);
+  });
+
+  it('ends a climb at a recording gap', () => {
+    const gapped = buildOverlayTimeline(along([100, 110, 120, 130, 100, 110, 120, 130], (i) => ({ segmentIndex: i < 4 ? 0 : 1 })), { video: { durationSeconds: 7 } });
+    expect(left(gapped, 3)).toEqual([0, 0]);
+    expect(left(gapped, 4)).toEqual([300, 30]);
+  });
+
+  it('is never smoothed', () => {
+    expect(canSmooth({ kind: 'metric', metric: 'climbDistanceLeft' })).toBe(false);
+    expect(canSmooth({ kind: 'metric', metric: 'climbHeightLeft' })).toBe(false);
+  });
+});

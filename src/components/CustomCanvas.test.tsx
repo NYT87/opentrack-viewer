@@ -1761,3 +1761,32 @@ describe('the font of the layout and of a component (AV-1031, TD-103)', () => {
     ]);
   });
 });
+
+describe('the elevation profile’s climbs in the canvas editor (AV-1036)', () => {
+  const climbing = () => ride((i) => ({ elevationMeters: 100 + i }));
+  const profile = async () => (await layoutJson()).template.components.find((component) => component.type === 'elevationProfile')!;
+
+  it('offers Mark the climbs, off for a profile from the Add list, and saves it on and off', async () => {
+    setup(climbing());
+    await add('Elevation profile');
+    const box = within(editor()).getByRole('checkbox', { name: 'Mark the climbs' });
+    expect(box).not.toBeChecked();
+    expect(await profile()).not.toHaveProperty('elevationProfile');
+    await userEvent.click(box);
+    expect(within(editor()).getByRole('checkbox', { name: 'Mark the climbs' })).toBeChecked();
+    expect(await profile()).toMatchObject({ elevationProfile: { climbs: true } });
+    await userEvent.click(within(editor()).getByRole('checkbox', { name: 'Mark the climbs' }));
+    expect(await profile()).not.toHaveProperty('elevationProfile');
+  });
+
+  it('offers the profile of a predefined entry with the climbs marked, and the two figures in the Add list', async () => {
+    setup(climbing());
+    await add('Elevation profile (Any sport)');
+    expect(within(editor()).getByRole('checkbox', { name: 'Mark the climbs' })).toBeChecked();
+    await add('Distance to the top');
+    expect(within(editor()).queryByRole('checkbox', { name: 'Mark the climbs' })).not.toBeInTheDocument();
+    expect(within(editor()).queryByLabelText('Smoothing (s)')).not.toBeInTheDocument();
+    await add('Height to the top');
+    expect(names()).toEqual(['Elevation profile', 'Distance to the top', 'Height to the top']);
+  });
+});

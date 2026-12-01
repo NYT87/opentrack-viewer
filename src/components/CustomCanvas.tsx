@@ -1720,6 +1720,24 @@ function ComponentEditor({
       {isSplits && <SplitsEditor id={id} component={component} timeline={timeline} units={units} frame={frame} onChange={(patch) => update(patch)} />}
       {component.type === 'compass' && <CompassEditor id={id} component={component} smoothingField={smoothingField} onChange={(patch) => update(patch)} />}
 
+      {component.type === 'elevationProfile' && (
+        <label className="overlay-controls__choice">
+          <input
+            type="checkbox"
+            checked={component.elevationProfile?.climbs === true}
+            onChange={(event) =>
+              update((current) => {
+                const next = { ...current };
+                if (event.target.checked) next.elevationProfile = { climbs: true };
+                else delete next.elevationProfile;
+                return next;
+              })
+            }
+          />
+          <span>Mark the climbs</span>
+        </label>
+      )}
+
       {component.type === 'routeInset' && <RouteInsetEditor component={component} components={components} frame={frame} host={host} trimmed={trimmed} onChange={(patch) => update(patch)} />}
 
       {component.type === 'label' && (

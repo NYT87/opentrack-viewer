@@ -194,6 +194,9 @@ export const STORED_UNITS: Readonly<Record<OverlayMetricKey, string>> = {
   elapsed: 's',
   moving: 's',
   climb: 'm',
+  /** AV-1036 (TD-108). Left to the top of the climb the moment is on. */
+  climbDistanceLeft: 'm',
+  climbHeightLeft: 'm',
   /** AV-1019. Degrees clockwise from north, 0 up to just under 360. */
   heading: '°',
   // AV-1025 (TD-094).
