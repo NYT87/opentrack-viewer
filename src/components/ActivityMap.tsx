@@ -116,7 +116,7 @@ function basemapLayerIdsOf(style: StyleSpecification): string[] {
 }
 
 /** Applies basemap visibility up front, so a disabled basemap fetches nothing. */
-function withBasemapVisibility(
+export function withBasemapVisibility(
   style: StyleSpecification,
   enabled: boolean,
 ): StyleSpecification {
@@ -135,7 +135,7 @@ function withBasemapVisibility(
  * (a single point, or a stationary track) would make fitBounds compute an
  * invalid zoom, so those centre instead.
  */
-function fitToBounds(
+export function fitToBounds(
   map: MapLibreMap,
   bounds: [number, number, number, number],
   duration: number,

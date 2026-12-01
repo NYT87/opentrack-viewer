@@ -1,11 +1,9 @@
 import { removeStaleArchives } from '../overlay/export/archiveSink';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
+import { Modal } from './Modal';
 import { THEME_MODES, THEME_MODE_LABELS, type ThemeMode } from '../domain/theme';
 import type { UnitSystem } from '../domain/units';
 import { useInteractionStore } from '../state/interactionStore';
-
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export interface SettingsModalProps {
   onClose: () => void;
@@ -15,20 +13,13 @@ export interface SettingsModalProps {
  * AV-007. Settings as a modal rather than a route: opening it leaves the URL
  * and the mounted viewer alone, so the loaded activity, focused range and every
  * session preference survive.
- *
- * Hand-rolled rather than using `<dialog>`, so the focus and keyboard behaviour
- * is explicit and testable in jsdom.
  */
 export function SettingsModal({ onClose }: SettingsModalProps) {
   const [cleanup, setCleanup] = useState<string>();
   const [cleaning, setCleaning] = useState(false);
-  const titleId = useId();
-  /** Where the press that may become a backdrop click started. */
-  const pressOriginRef = useRef<EventTarget | null>(null);
   const unitsId = useId();
   const basemapId = useId();
   const themeId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
 
   const unitSystem = useInteractionStore((state) => state.unitSystem);
   const setUnitSystem = useInteractionStore((state) => state.setUnitSystem);
@@ -37,78 +28,8 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   const themeMode = useInteractionStore((state) => state.themeMode);
   const setThemeMode = useInteractionStore((state) => state.setThemeMode);
 
-  // Move focus in on open and hand it back to the opener on close.
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    const first = dialogRef.current?.querySelector<HTMLElement>(FOCUSABLE);
-    (first ?? dialogRef.current)?.focus();
-
-    return () => opener?.focus?.();
-  }, []);
-
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-
-      // Focus trap: cycle within the dialog rather than escaping to the page.
-      const focusable = Array.from(
-        dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [],
-      );
-      if (focusable.length === 0) return;
-
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      const active = document.activeElement;
-
-      if (event.shiftKey && active === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    },
-    [onClose],
-  );
-
   return (
-    <div
-      className="modal"
-      // Dismiss only when a press both starts and ends on the backdrop. Closing
-      // on mousedown alone would swallow a drag that began inside the dialog —
-      // selecting help text and releasing outside it, say.
-      onMouseDown={(event) => {
-        pressOriginRef.current = event.target;
-      }}
-      onClick={(event) => {
-        const startedOnBackdrop = pressOriginRef.current === event.currentTarget;
-        pressOriginRef.current = null;
-        if (startedOnBackdrop && event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        className="modal__dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        onKeyDown={handleKeyDown}
-      >
-        <header className="modal__header">
-          <h2 className="modal__title" id={titleId}>
-            Settings
-          </h2>
-          <button type="button" className="modal__close" onClick={onClose} aria-label="Close settings">
-            &times;
-          </button>
-        </header>
-
+    <Modal title="Settings" closeLabel="Close settings" onClose={onClose}>
         <p className="modal__intro">
           Your theme and basemap choice are remembered on this device. Other settings apply to
           this session. Opened activities stay in memory; generated exports may use temporary local storage.
@@ -200,7 +121,6 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
           </button>
           {cleanup && <p className="setting__help" role="status">{cleanup}</p>}
         </section>
-      </div>
-    </div>
+    </Modal>
   );
 }

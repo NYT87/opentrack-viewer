@@ -1893,3 +1893,22 @@ input[type='range'].privacy-trim__handle { appearance: none; -webkit-appearance:
 .guide code { font-family: monospace; font-size: 0.92em; }
 .guide { overflow-wrap: anywhere; }
 .guide .page__title { margin-top: 0; }
+/* KML layers page: compact rows of layers, items and tracks. */
+.kml-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
+.kml-list--items { margin: 4px 0 8px 42px; }
+.kml-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.kml-row__name { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.kml-row__slot { display: inline-flex; align-items: center; justify-content: center; width: 1.5em; flex: none; }
+.kml-row__order { font-weight: 700; }
+.kml-row__swatch { width: 12px; height: 12px; border-radius: 2px; flex: none; }
+.kml-tol { width: 4.5em; }
+/* A row's buttons sit at its right edge, so file and layer deletes line up. */
+.kml-row__end { margin-left: auto; }
+.kml-file { margin-bottom: 8px; }
+.icon-button:disabled { opacity: 0.4; cursor: not-allowed; border-color: var(--border); }
+/* An item's kind, in its map colour; a shape the map cannot draw stays muted. */
+.kml-row__geom { display: inline-flex; flex: none; color: var(--text-muted); }
+.kml-row__geom svg { width: 18px; height: 18px; }
+/* A track is always two lines: its name, then its layer and size in one muted style. */
+.kml-row__title, .kml-row__sub { display: block; overflow-wrap: anywhere; }
+.kml-row__sub { font-size: var(--text-label); color: var(--text-muted); }
