@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
 import { SummaryPanel } from './SummaryPanel';
 import { makeActivity } from '../test/helpers/activity';
 import { resolvePerformanceMetric } from '../domain/performance';
@@ -304,5 +306,36 @@ describe('the average leads over moving time, the elapsed one follows (TD-058)',
     expect(seconds(moving)).toBeLessThan(seconds(elapsed));
     // About 500 m in the two minutes of moving: 4:00 a kilometre.
     expect(moving).toMatch(/^4:0\d \/km$/);
+  });
+});
+
+describe('the sport chooser (AV-1301)', () => {
+  const track = [{ lat: 0, lon: 0.0001 }, { lat: 1, lon: 0.0001 }];
+
+  it('is a labelled select offering every sport, with the unstated one as "Not stated"', () => {
+    render(<SummaryPanel activity={makeActivity(track)} onSportChange={() => undefined} />);
+    const select = screen.getByRole('combobox', { name: 'Sport' });
+    expect(select).toHaveValue('unknown');
+    expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Running', 'Cycling', 'Hiking', 'Walking', 'Swimming', 'Skiing', 'Rowing', 'Motorsport', 'Other', 'Not stated',
+    ]);
+    // Said where a screen reader reads it with the control.
+    expect(select).toHaveAccessibleDescription(/unchanged/);
+  });
+
+  it('shows the activity\'s own sport and reports a choice', async () => {
+    const onSportChange = vi.fn();
+    const activity = makeActivity(track);
+    activity.metadata.sport = 'cycling';
+    render(<SummaryPanel activity={activity} onSportChange={onSportChange} />);
+    const select = screen.getByRole('combobox', { name: 'Sport' });
+    expect(select).toHaveValue('cycling');
+    await userEvent.selectOptions(select, 'Motorsport');
+    expect(onSportChange).toHaveBeenCalledWith('motorsport');
+  });
+
+  it('is absent where nothing can change the sport', () => {
+    render(<SummaryPanel activity={makeActivity(track)} />);
+    expect(screen.queryByRole('combobox', { name: 'Sport' })).not.toBeInTheDocument();
   });
 });

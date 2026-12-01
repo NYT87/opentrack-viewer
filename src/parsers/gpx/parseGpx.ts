@@ -2,6 +2,7 @@ import { assertXmlInput, assertXmlStructure, assertPointCount, assertFileSize } 
 import {
   computeStreams,
   isPlausibleSpeed,
+  MAX_PLAUSIBLE_MOTORSPORT_SPEED_MPS,
   toValidCoordinate,
   type Activity,
   type ActivityDeviceInfo,
@@ -368,6 +369,8 @@ function mapSport(type: string | undefined): ActivitySport {
   if (!type) return 'unknown';
   const normalized = type.toLowerCase();
   if (normalized.includes('run')) return 'running';
+  // AV-1301 (TD-109). Before cycling, which "motorcycling" contains.
+  if (normalized.includes('motor') || normalized.includes('driv')) return 'motorsport';
   if (normalized.includes('bike') || normalized.includes('cycl')) return 'cycling';
   if (normalized.includes('hik')) return 'hiking';
   if (normalized.includes('walk')) return 'walking';
@@ -431,7 +434,7 @@ function normalizePoints(
     // A negative or absurd <gpxtpx:speed> is a device fault: dropping it here
     // keeps the value out of the model entirely, so speed is derived from
     // positions instead of plotting the fault.
-    if (isPlausibleSpeed(item.speedMetersPerSecond)) {
+    if (isPlausibleSpeed(item.speedMetersPerSecond, MAX_PLAUSIBLE_MOTORSPORT_SPEED_MPS)) {
       point.speedMetersPerSecond = item.speedMetersPerSecond;
     }
     points.push(point);

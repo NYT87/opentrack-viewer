@@ -3,13 +3,14 @@ import { FitBaseType, FitEncoder, type FitEncoderField } from 'fit-file-parser';
 import {
   hasValidLocation,
   isPlausibleSpeed,
+  speedLimitMps,
   type Activity,
   type ActivityPoint,
   type ActivitySport,
   type ActivityWarning,
 } from '../../domain/activity';
 import { ActivityError } from '../../domain/errors';
-import { firstDistance, groupBySegment } from '../shared';
+import { firstDistance, groupBySegment, motorsportChannelsWarning } from '../shared';
 
 /** Global message numbers, from the FIT profile (TD-021). */
 const MSG = {
@@ -51,6 +52,8 @@ const SPORT_IDS: Record<ActivitySport, number> = {
   swimming: 5,
   rowing: 15,
   skiing: 13,
+  // AV-1301 (TD-109). FIT's own motor_sports.
+  motorsport: 81,
   other: 0,
   unknown: 0,
 };
@@ -87,6 +90,8 @@ interface WriteContext {
    * activity, which is the only thing the file claims to contain.
    */
   distanceOrigin: number;
+  /** TD-109. The activity's own sport's speed limit: a speed over it is not written. */
+  speedLimit: number;
 }
 
 const round = (value: number) => Math.round(value);
@@ -159,8 +164,8 @@ const RECORD_FIELDS: (RecordField & { needs: (activity: Activity) => boolean })[
     needs: (a) => a.streams.hasSpeed,
     // Range-checked on the way out as well as in: a value the charts refuse to
     // plot is not one to hand to another application as fact.
-    read: (p) =>
-      isPlausibleSpeed(p.speedMetersPerSecond)
+    read: (p, context) =>
+      isPlausibleSpeed(p.speedMetersPerSecond, context.speedLimit)
         ? clamp(round(p.speedMetersPerSecond * 1000), 0, 65534)
         : undefined,
   },
@@ -261,7 +266,7 @@ export function buildFit(activity: Activity): { bytes: Uint8Array; warnings: Act
   // One definition for every record, so the fields are those the activity has
   // as a whole; a point missing one writes FIT's invalid marker.
   const fields = RECORD_FIELDS.filter((field) => field.needs(activity));
-  const context: WriteContext = { distanceOrigin: firstDistance(timed) };
+  const context: WriteContext = { distanceOrigin: firstDistance(timed), speedLimit: speedLimitMps(activity.metadata.sport) };
 
   for (const segment of groupBySegment(timed)) {
     const first = segment[0]!;
@@ -409,6 +414,8 @@ function collectLossWarnings(
       severity: 'info',
     });
   }
+
+  warnings.push(...motorsportChannelsWarning(activity, 'FIT'));
 
   if (activity.metadata.device || activity.metadata.creator) {
     warnings.push({

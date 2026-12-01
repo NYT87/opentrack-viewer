@@ -155,6 +155,57 @@ export function formatVerticalSpeed(metersPerSecond: number | undefined, units: 
   return `${sign}${Math.abs(rounded).toFixed(decimals)} ${elevationUnitLabel(units)}/min`;
 }
 
+export const PSI_PER_BAR = 14.5037738;
+
+/** AV-1301 (TD-109). Brake pressure is stored in bar and converted only for display. */
+export function toDisplayBrakePressure(bar: number, units: UnitSystem): number {
+  return units === 'imperial' ? bar * PSI_PER_BAR : bar;
+}
+
+export function brakePressureUnitLabel(units: UnitSystem): string {
+  return units === 'imperial' ? 'psi' : 'bar';
+}
+
+export function formatBrakePressure(bar: number | undefined, units: UnitSystem = 'metric'): string {
+  if (!Number.isFinite(bar)) return MISSING;
+  const shown = toDisplayBrakePressure(bar as number, units);
+  return `${units === 'imperial' ? Math.round(shown) : shown.toFixed(1)} ${brakePressureUnitLabel(units)}`;
+}
+
+/** AV-1301. Revolutions per minute, whole. The same in both unit systems. */
+export function formatRpm(rpm: number | undefined): string {
+  return Number.isFinite(rpm) ? `${Math.round(rpm as number)} rpm` : MISSING;
+}
+
+/** AV-1301. A gear as the driver says it: R, N, 1, 2... */
+export function formatGear(gear: number | undefined): string {
+  if (!Number.isFinite(gear)) return MISSING;
+  const whole = Math.round(gear as number);
+  return whole < 0 ? 'R' : whole === 0 ? 'N' : String(whole);
+}
+
+export function formatThrottle(percent: number | undefined): string {
+  return Number.isFinite(percent) ? `${Math.round(percent as number)}%` : MISSING;
+}
+
+export function formatBrakeSwitch(on: boolean | undefined): string {
+  return typeof on === 'boolean' ? (on ? 'On' : 'Off') : MISSING;
+}
+
+/** AV-1301. Steering in degrees with its side: "12° R", "8° L", "0°" (positive is right). */
+export function formatSteering(degrees: number | undefined): string {
+  if (!Number.isFinite(degrees)) return MISSING;
+  const whole = Math.round(degrees as number);
+  return `${Math.abs(whole)}°${whole > 0 ? ' R' : whole < 0 ? ' L' : ''}`;
+}
+
+/** AV-1301. G with one decimal and a sign: "+0.8 g", "-1.2 g", "0.0 g" (positive is right and forwards). */
+export function formatG(g: number | undefined): string {
+  if (!Number.isFinite(g)) return MISSING;
+  const rounded = Number((g as number).toFixed(1));
+  return `${rounded > 0 ? '+' : rounded < 0 ? '-' : ''}${Math.abs(rounded).toFixed(1)} g`;
+}
+
 export function formatFileSize(bytes: number | undefined): string {
   if (!Number.isFinite(bytes)) return MISSING;
   const value = bytes as number;

@@ -199,6 +199,15 @@ export const STORED_UNITS: Readonly<Record<OverlayMetricKey, string>> = {
   climbHeightLeft: 'm',
   /** AV-1019. Degrees clockwise from north, 0 up to just under 360. */
   heading: '°',
+  // AV-1301 (TD-109). Gear is 0 neutral, -1 reverse; the brake switch is 1 on, 0 off; steering is positive to the right; G is positive to the right and forwards.
+  engineRpm: 'rpm',
+  gear: '',
+  throttle: '%',
+  brakePressure: 'bar',
+  brakeSwitch: '',
+  steering: '°',
+  lateralG: 'g',
+  longitudinalG: 'g',
   // AV-1025 (TD-094).
   maxSpeed: 'm/s',
   maxHeartRate: 'bpm',

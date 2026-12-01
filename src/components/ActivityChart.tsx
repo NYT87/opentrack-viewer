@@ -415,7 +415,8 @@ export function ActivityChart({
     <section className="chart" aria-label={`${series.label} chart`}>
       <header className="chart__header">
         <h3 className="chart__title">
-          {series.label} ({yUnitLabel(series, units)})
+          {series.label}
+          {yUnitLabel(series, units) && ` (${yUnitLabel(series, units)})`}
         </h3>
         <p className="chart__meta">
           {formatY(series.yMin, series, units)} – {formatY(series.yMax, series, units)} · x-axis:{' '}

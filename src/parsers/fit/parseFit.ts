@@ -4,6 +4,7 @@ import FitParser from 'fit-file-parser';
 import {
   computeStreams,
   isPlausibleSpeed,
+  MAX_PLAUSIBLE_MOTORSPORT_SPEED_MPS,
   toValidCoordinate,
   type Activity,
   type ActivityDeviceInfo,
@@ -145,6 +146,10 @@ const SPORT_NAMES: Record<string, ActivitySport> = {
   walking: 'walking',
   swimming: 'swimming',
   rowing: 'rowing',
+  // AV-1301 (TD-109).
+  motor_sports: 'motorsport',
+  motorcycling: 'motorsport',
+  driving: 'motorsport',
   alpine_skiing: 'skiing',
   cross_country_skiing: 'skiing',
   snowboarding: 'skiing',
@@ -209,7 +214,7 @@ function normalizeRecords(
     if (isFinite(record.gps_accuracy)) point.accuracyMeters = record.gps_accuracy;
 
     const speed = firstFinite(record.enhanced_speed, record.speed);
-    if (isPlausibleSpeed(speed)) point.speedMetersPerSecond = speed;
+    if (isPlausibleSpeed(speed, MAX_PLAUSIBLE_MOTORSPORT_SPEED_MPS)) point.speedMetersPerSecond = speed;
 
     // AV-515: FIT states cadence in cycles per minute, which is pedal
     // revolutions on a bike and strides — one foot — on a run.

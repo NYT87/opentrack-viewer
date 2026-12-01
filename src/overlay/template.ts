@@ -1,15 +1,24 @@
 import type { UnitSystem } from '../domain/units';
 import {
+  PSI_PER_BAR,
+  formatBrakePressure,
+  formatBrakeSwitch,
   formatDistance,
   formatDistanceOnScale,
   formatDuration,
   formatElevation,
+  formatG,
+  formatGear,
   formatPace,
+  formatRpm,
   formatSpeed,
+  formatSteering,
   formatTemperature,
+  formatThrottle,
   formatVerticalSpeed,
   paceUnitLabel,
 } from '../domain/units';
+import { DERIVED_SUFFIX } from '../domain/charts';
 import {
   formatClock,
   formatStopwatch,
@@ -1117,6 +1126,15 @@ const METRIC_LABELS: Record<OverlayMetricKey, string> = {
   climbDistanceLeft: 'Distance to the top',
   climbHeightLeft: 'Height to the top',
   heading: 'Heading',
+  // AV-1301 (TD-109).
+  engineRpm: 'Engine RPM',
+  gear: 'Gear',
+  throttle: 'Throttle',
+  brakePressure: 'Brake pressure',
+  brakeSwitch: 'Brake switch',
+  steering: 'Steering',
+  lateralG: 'Lateral G',
+  longitudinalG: 'Longitudinal G',
   // AV-1025 (TD-094). On the overlay a label is short; the Add list's names say "so far" (`FIGURE_NAMES`).
   maxSpeed: 'Max speed',
   maxHeartRate: 'Max heart rate',
@@ -1133,8 +1151,9 @@ const METRIC_LABELS: Record<OverlayMetricKey, string> = {
 };
 
 function describeSource(source: OverlayDataSource, timeline: OverlayTimeline): string {
+  // AV-1301 (TD-109). A derived value says so wherever it is named.
   return source.kind === 'metric'
-    ? METRIC_LABELS[source.metric]
+    ? `${METRIC_LABELS[source.metric]}${timeline.derivedMetrics?.has(dataSourceId(source)) ? DERIVED_SUFFIX : ''}`
     : (timeline.sensorLabels.get(dataSourceId(source))?.label ?? source.key);
 }
 
@@ -1235,6 +1254,22 @@ function formatMetric(metric: OverlayMetricKey, value: number, units: UnitSystem
       return `${value.toFixed(1)} %`;
     case 'heading':
       return formatHeading(value);
+    // AV-1301 (TD-109). The same in both unit systems, but brake pressure.
+    case 'engineRpm':
+      return formatRpm(value);
+    case 'gear':
+      return formatGear(value);
+    case 'throttle':
+      return formatThrottle(value);
+    case 'brakePressure':
+      return formatBrakePressure(value, units);
+    case 'brakeSwitch':
+      return formatBrakeSwitch(value >= 0.5);
+    case 'steering':
+      return formatSteering(value);
+    case 'lateralG':
+    case 'longitudinalG':
+      return formatG(value);
     // AV-1025 (TD-094).
     case 'maxSpeed':
     case 'averageSpeed':
@@ -1305,6 +1340,17 @@ export function formatMetricWith(metric: OverlayMetricKey, value: number, units:
     case 'moving':
     case 'stopwatch':
     case 'clock':
+    case 'engineRpm':
+    case 'gear':
+    case 'throttle':
+    case 'brakeSwitch':
+    case 'steering':
+    case 'lateralG':
+    case 'longitudinalG':
+      // AV-1301. Whole numbers, a letter, a word or a sign and one decimal: not the reader's decimals.
+      return formatMetric(metric, value, units, readerTimeZone);
+    case 'brakePressure':
+      return imperial ? fixed(value * PSI_PER_BAR, 'psi') : fixed(value, 'bar');
     case 'heading':
       // Times and pace are clocks, and a heading is degrees and a letter (AV-1019), whatever the decimals.
       return formatMetric(metric, value, units, readerTimeZone);

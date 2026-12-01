@@ -813,7 +813,7 @@ function AddElement({ choices, onAdd, onAddImage }: { choices: CanvasElementChoi
   const [wanted, setWanted] = useState<CanvasElementKey | undefined>();
   const chosen = choices.find((choice) => choice.key === wanted && choice.available)?.key ?? firstAvailable;
   // TD-088 (AV-1019). The groups the choices bring, in a fixed preferred order and any other after them: a still's "Along the route" is not left out.
-  const preferred: CanvasElementChoice['group'][] = ['Live figures', 'Along the route', 'Cycling', 'Running', 'Any sport', 'Whole activity', 'Shapes', 'Pictures'];
+  const preferred: CanvasElementChoice['group'][] = ['Live figures', 'Along the route', 'Cycling', 'Running', 'Motorsport', 'Any sport', 'Whole activity', 'Shapes', 'Pictures'];
   const present = new Set(choices.map((choice) => choice.group));
   const groups = [...preferred.filter((group) => present.has(group)), ...[...present].filter((group) => !preferred.includes(group))];
   return (
@@ -1437,7 +1437,7 @@ function ComponentEditor({
         return (laid.labelAdvance - laid.labelSize) / frame.width;
       })()
     : 0;
-  const numeric = component.source?.kind === 'metric' && !['pace', 'elapsed', 'moving', 'heading', 'averagePace', 'averageMovingPace', 'stopwatch', 'clock'].includes(component.source.metric);
+  const numeric = component.source?.kind === 'metric' && !['pace', 'elapsed', 'moving', 'heading', 'averagePace', 'averageMovingPace', 'stopwatch', 'clock', 'engineRpm', 'gear', 'throttle', 'brakeSwitch', 'steering', 'lateralG', 'longitudinalG'].includes(component.source.metric);
 
   const smoothingField = canSmooth(component.source) && (
     <PercentField

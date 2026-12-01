@@ -229,6 +229,32 @@ test('charts pace and cadence for a running activity (AV-505, AV-506)', async ({
   );
 });
 
+test('charts derived G once the sport is chosen by hand, and says it is derived (AV-1301)', async ({ page }) => {
+  await useRouteOnlyBasemap(page);
+  await loadFixture(page, 'motorsport-skidpan.gpx');
+
+  // The file names no sport, so there is no G to derive yet.
+  const sport = page.getByRole('combobox', { name: 'Sport' });
+  await expect(sport).toHaveValue('unknown');
+  await expect(sport).toHaveAccessibleDescription(/unchanged/);
+  await expect(page.getByRole('region', { name: /Lateral G/ })).toHaveCount(0);
+
+  await sport.focus();
+  await sport.selectOption({ label: 'Motorsport' });
+  // The same activity, not a new file: focus stays on the choice.
+  await expect(sport).toBeFocused();
+  const lateral = page.getByRole('region', { name: 'Lateral G (derived) chart' });
+  await expect(lateral).toBeVisible();
+  await expect(lateral).toContainText('Derived from GPS speed and heading');
+  await expect(page.getByRole('region', { name: 'Longitudinal G (derived) chart' })).toBeVisible();
+  // Twenty metres a second round eighty metres, to the right: about +0.5 g.
+  await expect(lateral).toContainText(/\+0\.5 g/);
+
+  // Set back, the derived charts go and the file was never touched.
+  await sport.selectOption({ label: 'Cycling' });
+  await expect(page.getByRole('region', { name: /Lateral G/ })).toHaveCount(0);
+});
+
 test('draws no run chart, and no message about one, for other activities (AV-507, AV-516)', async ({ page }) => {
   await useRouteOnlyBasemap(page);
   await loadFixture(page, 'route-with-elevation.gpx');

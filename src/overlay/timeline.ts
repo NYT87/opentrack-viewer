@@ -1,6 +1,6 @@
 import type { Activity, ActivityPoint, Coordinate } from '../domain/activity';
 import { toValidCoordinate } from '../domain/activity';
-import { deriveSpeed } from '../domain/series';
+import { deriveGForces, deriveSpeed } from '../domain/series';
 import { computeDistance, elevationClimb } from '../domain/stats';
 import { findClimbs } from '../domain/climbs';
 import { zoneIndex, type ZoneTimes } from './zones';
@@ -42,6 +42,19 @@ export type OverlayMetricKey =
   | 'climbHeightLeft'
   /** AV-1019. The direction of travel in degrees, 0 north, 90 east (TD-087). */
   | 'heading'
+  /**
+   * AV-1301 (TD-109). A motorsport logger's channels. Gear is an integer (0 neutral, -1 reverse) and the
+   * brake switch is 0 or 1; both hold their value between two points. Lateral and longitudinal G are the
+   * recorded values, else derived from speed and heading (`deriveGForces`) and then labelled so.
+   */
+  | 'engineRpm'
+  | 'gear'
+  | 'throttle'
+  | 'brakePressure'
+  | 'brakeSwitch'
+  | 'steering'
+  | 'lateralG'
+  | 'longitudinalG'
   /** AV-1025 (TD-094). The highest speed, heart rate or power up to the moment, held through a stop. */
   | 'maxSpeed'
   | 'maxHeartRate'
@@ -77,6 +90,14 @@ export const OVERLAY_METRIC_KEYS: readonly OverlayMetricKey[] = [
   'climbDistanceLeft',
   'climbHeightLeft',
   'heading',
+  'engineRpm',
+  'gear',
+  'throttle',
+  'brakePressure',
+  'brakeSwitch',
+  'steering',
+  'lateralG',
+  'longitudinalG',
   'maxSpeed',
   'maxHeartRate',
   'maxPower',
@@ -235,6 +256,11 @@ export interface OverlayTimeline {
   available: ReadonlySet<string>;
   /** Whether any point carries a valid position, so a route can be drawn. */
   hasRoute: boolean;
+  /**
+   * AV-1301 (TD-109). The metrics (by `dataSourceId`) whose values are derived rather than recorded, so
+   * every label says so. Absent on a timeline that cannot sample.
+   */
+  derivedMetrics?: ReadonlySet<string>;
   /** The whole activity's distance, on the same basis as `metric:distance`; absent without one. */
   distanceTotalMeters?: number;
   /**
@@ -362,6 +388,12 @@ interface DerivedStreams {
   grade: (number | undefined)[];
   /** AV-1019. The bearing of the last 20 m of the route; see `deriveHeading`. */
   heading: (number | undefined)[];
+  /** AV-1301 (TD-109). Recorded G where there is any, else derived; see `deriveGForces`. */
+  lateralG: (number | undefined)[];
+  longitudinalG: (number | undefined)[];
+  /** AV-1301. A gear and the switch, each held from the row that states it to the next that does (time order). */
+  gear: (number | undefined)[];
+  brakeSwitch: (number | undefined)[];
   /** AV-1025. The running maximum (minimum) of a reading up to each point, by point index, held where a point has none. */
   maxSpeed: (number | undefined)[];
   maxHeartRate: (number | undefined)[];
@@ -444,6 +476,15 @@ function metricReaders(streams: DerivedStreams): Record<OverlayMetricKey, Reader
     climbDistanceLeft: ({ index }) => finite(streams.climbDistanceLeft[index]),
     climbHeightLeft: ({ index }) => finite(streams.climbHeightLeft[index]),
     heading: ({ index }) => finite(heading[index]),
+    // AV-1301 (TD-109).
+    engineRpm: ({ point }) => finite(point.engineRpm),
+    gear: ({ index }) => streams.gear[index],
+    throttle: ({ point }) => finite(point.throttlePercent),
+    brakePressure: ({ point }) => finite(point.brakeBar),
+    brakeSwitch: ({ index }) => streams.brakeSwitch[index],
+    steering: ({ point }) => finite(point.steeringDegrees),
+    lateralG: ({ index }) => finite(streams.lateralG[index]),
+    longitudinalG: ({ index }) => finite(streams.longitudinalG[index]),
     // AV-1025 (TD-094). The totals so far, by point; `sampleAt` writes them again for a moment between two points.
     maxSpeed: ({ index }) => finite(streams.maxSpeed[index]),
     maxHeartRate: ({ index }) => finite(streams.maxHeartRate[index]),
@@ -476,6 +517,9 @@ const SAMPLE_LEVEL: readonly string[] = [
   'clock',
 ].map((metric) => `metric:${metric}`);
 
+/** AV-1301. Readings that change in steps: held between two points, never blended. */
+const STEPPED: readonly string[] = ['metric:gear', 'metric:brakeSwitch'];
+
 const ELEVATION_ID = 'metric:elevation';
 const ID_MAX_SPEED = 'metric:maxSpeed';
 const ID_MAX_HEART_RATE = 'metric:maxHeartRate';
@@ -492,6 +536,17 @@ const ID_CLOCK = 'metric:clock';
 
 /** How far back the rate of ascent looks. */
 const VERTICAL_SPEED_SECONDS = 10;
+
+/** AV-1301. A stepped reading carried forward in time order: a row that does not state it holds the last one stated. */
+function heldFrom(points: TimedPoint[], read: (timed: TimedPoint) => number | undefined, size: number): (number | undefined)[] {
+  const out: (number | undefined)[] = new Array(size).fill(undefined);
+  let held: number | undefined;
+  for (const timed of points) {
+    held = read(timed) ?? held;
+    out[timed.index] = held;
+  }
+  return out;
+}
 
 /**
  * AV-1025. The running extreme of a reading in time order, by point index: each point holds the best value
@@ -570,6 +625,11 @@ const NEVER_SMOOTHED: readonly OverlayMetricKey[] = [
   // AV-1036. A count down to a top is a distance to a place, not a quantity to average.
   'climbDistanceLeft',
   'climbHeightLeft',
+  // AV-1301. Not smoothed by default and not on offer for these: a mean of gears or of a switch is a value the car never had, and an RPM or a brake pressure is read at its peaks. G, steering and throttle may be.
+  'engineRpm',
+  'gear',
+  'brakePressure',
+  'brakeSwitch',
   // AV-1025. A maximum, an extreme, an average so far, a stopwatch and a clock are totals or times: a mean of them is not a number the activity ever had.
   'maxSpeed',
   'maxHeartRate',
@@ -685,9 +745,14 @@ function deriveStreams(activity: Activity, points: TimedPoint[], pause: PauseSet
   const { moving, movingStep } = movingSoFar(points, distance, size, pause);
   const speed = deriveSpeed(activity);
   const { climbDistanceLeft, climbHeightLeft } = climbFigures(activity.points, distance);
+  const g = deriveGForces(activity);
   return {
     distance,
     derived: {
+      gear: heldFrom(points, ({ point }) => finite(point.gear), size),
+      brakeSwitch: heldFrom(points, ({ point }) => (typeof point.brakeOn === 'boolean' ? (point.brakeOn ? 1 : 0) : undefined), size),
+      lateralG: g.lateral,
+      longitudinalG: g.longitudinal,
       climbDistanceLeft,
       climbHeightLeft,
       distance,
@@ -904,11 +969,14 @@ export function buildOverlayTimeline(
   const readAt = (id: string, read: Reader, { a, b, fraction, exact, bridges, stopped }: Placed): number | undefined => {
     const va = read(a);
     if (exact) return va;
+    // AV-1301. A gear and a switch are held until the next point states another: there is no 3.5th gear.
+    if (STEPPED.includes(id) && (bridges || stopped)) return va;
     if (bridges) {
       const vb = read(b);
       if (va === undefined || vb === undefined) return undefined;
       // A heading turns the short way round: 350 to 10 passes through north, not through south (AV-1019).
-      return id === 'metric:heading' ? lerpDegrees(va, vb, fraction) : va + (vb - va) * fraction;
+      if (id === 'metric:heading') return lerpDegrees(va, vb, fraction);
+      return va + (vb - va) * fraction;
     }
     return stopped ? va : undefined;
   };
@@ -1241,11 +1309,17 @@ export function buildOverlayTimeline(
       }
     : undefined;
 
+  const derivedMetrics = new Set<string>();
+  const gForces = deriveGForces(activity);
+  if (gForces.derived.lateral && available.has('metric:lateralG')) derivedMetrics.add('metric:lateralG');
+  if (gForces.derived.longitudinal && available.has('metric:longitudinalG')) derivedMetrics.add('metric:longitudinalG');
+
   const timeline: OverlayTimeline = {
     durationSeconds,
     offsetSeconds,
     available,
     hasRoute,
+    derivedMetrics,
     ...(distanceSpan > 0 && endDistance !== undefined ? { distanceTotalMeters: endDistance } : {}),
     sensorLabels,
     sampleAt,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildSensorSeries,
   buildSeries,
+  deriveGForces,
   downsampleSeries,
   findNearestSample,
   getXAxisAvailability,
@@ -622,5 +623,197 @@ describe('a recording stopped and started again (TD-060)', () => {
     const series = buildSeries(makeActivity([{ elevationMeters: 1 }, { elevationMeters: 2 }]), 'elevation', 'index');
     expect(series.samples.some((sample) => sample.breakBefore)).toBe(false);
     expect(seriesRuns(series.samples)).toHaveLength(1);
+  });
+});
+
+/** AV-1301 (TD-109). A synthetic drive: a point every `step` seconds, positions from the formulae below. */
+const R_EARTH = 6_371_008.8;
+const metres = (north: number, east: number, lat0 = 40) => ({
+  lat: lat0 + (north / R_EARTH) * (180 / Math.PI),
+  lon: -3 + (east / (R_EARTH * Math.cos((lat0 * Math.PI) / 180))) * (180 / Math.PI),
+});
+const at = (seconds: number) => new Date(Date.UTC(2024, 0, 1, 10, 0, 0) + seconds * 1000);
+const driven = (points: Parameters<typeof makeActivity>[0]) => {
+  const activity = makeActivity(points);
+  activity.metadata.sport = 'motorsport';
+  return activity;
+};
+
+describe('deriveGForces (AV-1301)', () => {
+  /** A clockwise circle: the radius and speed fix the lateral G at v squared over r over g. */
+  const circle = (radius: number, speed: number, seconds: number, step = 0.1, clockwise = true) =>
+    Array.from({ length: Math.round(seconds / step) + 1 }, (_, i) => {
+      const angle = ((speed / radius) * i * step) * (clockwise ? 1 : -1);
+      return { ...metres(radius * Math.cos(angle) - radius, radius * Math.sin(angle)), time: at(i * step) };
+    });
+
+  it('derives lateral G on a circle as v squared over r, positive for a right-hand turn', () => {
+    const forces = deriveGForces(driven(circle(100, 20, 30)));
+    const expected = 20 ** 2 / 100 / 9.80665;
+    const middle = forces.lateral.slice(20, -20).filter((value): value is number => value !== undefined);
+    expect(middle.length).toBeGreaterThan(200);
+    for (const value of middle) expect(value).toBeCloseTo(expected, 1);
+    expect(forces.derived).toEqual({ lateral: true, longitudinal: true });
+  });
+
+  it('reads a left-hand turn as negative and carries on across north without a jump', () => {
+    // The circle starts heading east and goes through north (heading 0/360) in the first half-turn.
+    const left = deriveGForces(driven(circle(100, 20, 40, 0.1, false))).lateral.filter((v): v is number => v !== undefined);
+    expect(Math.max(...left)).toBeLessThan(-0.35);
+    expect(Math.min(...left)).toBeGreaterThan(-0.5);
+  });
+
+  it('derives longitudinal G from a straight-line brake: dv/dt over g', () => {
+    // 30 m/s braking at 1 g (9.80665 m/s2) due north, 10 Hz, for two seconds.
+    const points = Array.from({ length: 21 }, (_, i) => {
+      const t = i / 10;
+      return { ...metres(30 * t - 0.5 * 9.80665 * t * t, 0), time: at(t), speedMetersPerSecond: 30 - 9.80665 * t };
+    });
+    const longitudinal = deriveGForces(driven(points)).longitudinal.slice(2, -2) as number[];
+    for (const value of longitudinal) expect(value).toBeCloseTo(-1, 1);
+  });
+
+  it('uses recorded G as it is and flags it recorded, whatever the track says', () => {
+    const points = circle(100, 20, 5).map((point, i) => ({ ...point, lateralG: i % 2 ? 1.5 : -1.5 }));
+    const forces = deriveGForces(driven(points));
+    expect(forces.lateral[1]).toBe(1.5);
+    expect(forces.lateral[2]).toBe(-1.5);
+    expect(forces.derived.lateral).toBe(false);
+    // The channel not recorded is still derived.
+    expect(forces.derived.longitudinal).toBe(true);
+  });
+
+  it('holds derived G to 5 g', () => {
+    // 80 m/s becoming 0 in a tenth of a second is 800 m/s2; a GPS jump, not a crash.
+    const forces = deriveGForces(
+      driven([
+        { ...metres(0, 0), time: at(0), speedMetersPerSecond: 80 },
+        { ...metres(8, 0), time: at(0.1), speedMetersPerSecond: 0 },
+        { ...metres(8, 0), time: at(0.2), speedMetersPerSecond: 0 },
+      ]),
+    );
+    expect(Math.min(...(forces.longitudinal.filter((v) => v !== undefined) as number[]))).toBeGreaterThanOrEqual(-5);
+  });
+
+  it('derives nothing across a recording gap: a straight segment after a circle reads straight', () => {
+    const turning = circle(100, 20, 3, 0.5);
+    const straight = Array.from({ length: 7 }, (_, i) => ({ ...metres(0, 500 + 10 * i), time: at(10 + i * 0.5) }));
+    const lateral = deriveGForces(driven([...turning.map((p) => ({ ...p, segmentIndex: 0 })), ...straight.map((p) => ({ ...p, segmentIndex: 1 }))])).lateral;
+    expect(lateral[turning.length - 1]).toBeCloseTo(20 ** 2 / 100 / 9.80665, 1);
+    for (const value of lateral.slice(turning.length)) expect(Math.abs(value ?? 0)).toBeLessThan(0.05);
+  });
+
+  it('derives nothing across a time gap over 2 s', () => {
+    const base = circle(100, 20, 3, 0.5);
+    const gapped = base.map((point, i) => ({ ...point, time: at(i < 3 ? i * 0.5 : i * 0.5 + 5) }));
+    const lateral = deriveGForces(driven(gapped)).lateral;
+    // Point 3 has no neighbour within 2 s behind it; its own side of the gap is what it averages.
+    expect(lateral[3]).toBeCloseTo(20 ** 2 / 100 / 9.80665, 1);
+    // A pair of points 3 s apart has no rate at all.
+    const pair = deriveGForces(driven([{ ...metres(0, 0), time: at(0) }, { ...metres(30, 5), time: at(3) }, { ...metres(60, 20), time: at(6) }])).lateral;
+    expect(pair.every((value) => value === undefined)).toBe(true);
+  });
+
+  it('is right on a 1 Hz log, an uneven one, a 100 Hz one and one that repeats its positions', () => {
+    const expected = 20 ** 2 / 100 / 9.80665;
+    const lateralOf = (points: Parameters<typeof driven>[0]) => deriveGForces(driven(points)).lateral.slice(6, -6) as number[];
+    for (const value of lateralOf(circle(100, 20, 40, 1))) expect(value).toBeCloseTo(expected, 1);
+    // Alternately 0.5 s and 1.5 s apart: the heading change is divided by the time it took.
+    const uneven = Array.from({ length: 60 }, (_, i) => {
+      const t = Math.floor(i / 2) * 2 + (i % 2) * 0.5;
+      const angle = (20 / 100) * t;
+      return { ...metres(100 * Math.cos(angle) - 100, 100 * Math.sin(angle)), time: at(t) };
+    });
+    for (const value of lateralOf(uneven)) expect(value).toBeCloseTo(expected, 1);
+    // 100 Hz at 30 m/s is 0.3 m a row: below the bearing's floor row to row, found against an earlier row.
+    const fast = deriveGForces(driven(circle(300, 30, 20, 0.01))).lateral.slice(300, -300) as number[];
+    for (const value of fast) expect(value).toBeCloseTo(30 ** 2 / 300 / 9.80665, 1);
+    // A 1 Hz fix repeated across ten rows a second.
+    const repeated = circle(100, 20, 40, 1).flatMap((point, i) => Array.from({ length: 10 }, (_, k) => ({ ...point, time: at(i + k / 10), speedMetersPerSecond: 20 })));
+    const known = lateralOf(repeated).filter((value) => value !== undefined);
+    expect(known.length).toBeGreaterThan(300);
+    const mean = known.reduce((sum, value) => sum + value, 0) / known.length;
+    expect(mean).toBeCloseTo(expected, 1);
+  });
+
+  it('reads a repeated 1 Hz fix with no speed channel right, and dates the turn by the fix', () => {
+    for (const speed of [10, 20]) {
+      const repeated = circle(100, speed, 40, 1).flatMap((point, i) => Array.from({ length: 10 }, (_, k) => ({ ...point, time: at(i + k / 10) })));
+      const forces = deriveGForces(driven(repeated));
+      const known = (forces.lateral.slice(60, -60) as number[]).filter((value) => value !== undefined);
+      expect(known.length).toBeGreaterThan(200);
+      for (const value of known) expect(value).toBeCloseTo(speed ** 2 / 100 / 9.80665, 1);
+      for (const value of (forces.longitudinal.slice(60, -60) as number[]).filter((v) => v !== undefined)) expect(Math.abs(value)).toBeLessThan(0.1);
+    }
+  });
+
+  it('reads segments whose times run back, and derives no corner from a parked car\'s noise', () => {
+    const first = circle(100, 20, 20, 1).map((p) => ({ ...p, segmentIndex: 0 }));
+    const second = circle(100, 20, 20, 1).map((p, i) => ({ ...p, time: at(i - 15), segmentIndex: 1 }));
+    const lateral = deriveGForces(driven([...first, ...second])).lateral;
+    expect(lateral.slice(first.length + 3, -3).every((value) => value !== undefined)).toBe(true);
+    const parked = Array.from({ length: 100 }, (_, i) => ({ ...metres(((i * 7) % 5) * 0.05, ((i * 3) % 5) * 0.05), time: at(i / 10) }));
+    expect(deriveGForces(driven(parked)).lateral.every((value) => value === undefined)).toBe(true);
+  });
+
+  it('averages a 1 Hz log over the steps either side, so a jittery straight does not read half a g', () => {
+    const jitter = Array.from({ length: 30 }, (_, i) => ({ ...metres(30 * i + (i % 2 ? 1.5 : -1.5), 0), time: at(i) }));
+    const forces = deriveGForces(driven(jitter));
+    for (const g of [...forces.longitudinal.slice(3, -3), ...forces.lateral.slice(3, -3)]) expect(Math.abs(g ?? 0)).toBeLessThan(0.25);
+  });
+
+  it('places a turn at the time it happened: the g peaks at the sample in the turn, not one after', () => {
+    // Straight north for 10 s, one right-angle turn between t=10 and t=11, then straight east. 10 Hz.
+    const points = Array.from({ length: 201 }, (_, i) => {
+      const t = i / 10;
+      const north = t <= 10 ? 20 * t : 200 + 0 * t;
+      const east = t <= 10 ? 0 : 20 * (t - 10);
+      return { ...metres(north, east), time: at(t) };
+    });
+    const lateral = deriveGForces(driven(points)).lateral as number[];
+    // The centre of the g, by time: the turn is at t = 10, not a sample after.
+    let weight = 0;
+    let moment = 0;
+    lateral.forEach((g, i) => {
+      if (g === undefined) return;
+      weight += Math.abs(g);
+      moment += (Math.abs(g) * i) / 10;
+    });
+    expect(moment / weight).toBeCloseTo(10, 1);
+  });
+
+  it('gives no G for points that never moved', () => {
+    const still = Array.from({ length: 6 }, (_, i) => ({ ...metres(0, 0), time: at(i) }));
+    expect(deriveGForces(driven(still)).lateral.every((value) => value === undefined)).toBe(true);
+  });
+
+  it('derives G only for motorsport: another sport gets none', () => {
+    const ride = makeActivity(circle(100, 20, 10));
+    ride.metadata.sport = 'cycling';
+    expect(deriveGForces(ride).lateral.every((value) => value === undefined)).toBe(true);
+  });
+});
+
+describe('buildSeries of the motorsport channels (AV-1301)', () => {
+  it('reads each channel as recorded, and the switch as 0 or 1', () => {
+    const activity = driven([
+      { time: at(0), engineRpm: 3000, gear: 2, throttlePercent: 40, brakeBar: 12, brakeOn: true, steeringDegrees: -15 },
+      { time: at(1), engineRpm: 4200, gear: 3, throttlePercent: 80, brakeBar: 0, brakeOn: false, steeringDegrees: 20 },
+    ]);
+    const y = (key: Parameters<typeof buildSeries>[1]) => buildSeries(activity, key, 'time').samples.map((sample) => sample.y);
+    expect(y('engineRpm')).toEqual([3000, 4200]);
+    expect(y('gear')).toEqual([2, 3]);
+    expect(y('throttle')).toEqual([40, 80]);
+    expect(y('brakePressure')).toEqual([12, 0]);
+    expect(y('brakeSwitch')).toEqual([1, 0]);
+    expect(y('steering')).toEqual([-15, 20]);
+  });
+
+  it('names a derived G derived and a recorded one plainly', () => {
+    const derivedSeries = buildSeries(driven(Array.from({ length: 8 }, (_, i) => ({ ...metres(0, 20 * i), time: at(i), speedMetersPerSecond: 20 }))), 'lateralG', 'time');
+    expect(derivedSeries.label).toBe('Lateral G (derived)');
+    const recorded = buildSeries(driven([{ time: at(0), lateralG: 0.5 }, { time: at(1), lateralG: 0.7 }]), 'lateralG', 'time');
+    expect(recorded.label).toBe('Lateral G');
+    expect(recorded.samples.map((sample) => sample.y)).toEqual([0.5, 0.7]);
   });
 });

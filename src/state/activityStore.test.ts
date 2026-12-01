@@ -49,3 +49,22 @@ describe('asynchronous activity ownership', () => {
     expect(useActivityStore.getState()).toMatchObject({ status: 'ready', activity: { id: 'handoff' }, error: undefined });
   });
 });
+
+describe('setSport (AV-1301)', () => {
+  it('replaces the open activity\'s sport for the session, leaving the rest of it', () => {
+    const open = activity('open');
+    useActivityStore.getState().setActivity(open);
+    useActivityStore.getState().setSport('motorsport');
+    const now = useActivityStore.getState().activity!;
+    expect(now.metadata.sport).toBe('motorsport');
+    expect(now.points).toBe(open.points);
+    expect(now.id).toBe('open');
+    // The activity it replaced is not mutated: the file's reading stays what it was.
+    expect(open.metadata.sport).toBeUndefined();
+  });
+
+  it('does nothing when no activity is open', () => {
+    useActivityStore.getState().setSport('motorsport');
+    expect(useActivityStore.getState().activity).toBeUndefined();
+  });
+});

@@ -25,6 +25,7 @@ import {
 } from './template';
 import { DEFAULT_ZONES_SMOOTHING_SECONDS, defaultZonesSetting } from './zones';
 import { dataSourceId, type OverlayMetricKey, type OverlayTimeline } from './timeline';
+import { DERIVED_SUFFIX } from '../domain/charts';
 import { DEFAULT_DIAL, activityRange } from './dial';
 import { DEFAULT_GRADIENT } from './gradient';
 import { DEFAULT_COMPASS } from './compass';
@@ -132,6 +133,15 @@ export const FIGURE_NAMES: Record<OverlayMetricKey, string> = {
   climbDistanceLeft: 'Distance to the top',
   climbHeightLeft: 'Height to the top',
   heading: 'Heading',
+  // AV-1301 (TD-109).
+  engineRpm: 'Engine RPM',
+  gear: 'Gear',
+  throttle: 'Throttle',
+  brakePressure: 'Brake pressure',
+  brakeSwitch: 'Brake switch',
+  steering: 'Steering',
+  lateralG: 'Lateral G',
+  longitudinalG: 'Longitudinal G',
   // AV-1025 (TD-094).
   maxSpeed: 'Max speed so far',
   maxHeartRate: 'Max heart rate so far',
@@ -150,7 +160,7 @@ export const FIGURE_NAMES: Record<OverlayMetricKey, string> = {
 export interface CanvasElementChoice {
   key: CanvasElementKey;
   label: string;
-  group: 'Live figures' | 'Along the route' | 'Whole activity' | 'Shapes' | 'Pictures' | 'Cycling' | 'Running' | 'Any sport';
+  group: 'Live figures' | 'Along the route' | 'Whole activity' | 'Shapes' | 'Pictures' | 'Cycling' | 'Running' | 'Motorsport' | 'Any sport';
   available: boolean;
   reason?: string;
 }
@@ -189,8 +199,20 @@ const LIVE_FIGURES: readonly { metric: OverlayMetricKey; label: string; missing:
     ['elevationHighest', 'Highest elevation so far'],
     ['stopwatch', 'Stopwatch'],
     ['clock', 'Clock'],
+    // AV-1301 (TD-109). A motorsport logger's channels, in their own group of the Add list.
+    ['engineRpm', 'Engine RPM'],
+    ['gear', 'Gear'],
+    ['throttle', 'Throttle'],
+    ['brakePressure', 'Brake pressure'],
+    ['brakeSwitch', 'Brake switch'],
+    ['steering', 'Steering'],
+    ['lateralG', 'Lateral G'],
+    ['longitudinalG', 'Longitudinal G'],
   ] as const
 ).map(([metric, label]) => ({ metric, label, missing: METRIC_MISSING[metric] }));
+
+/** AV-1301. The figures that are listed under Motorsport rather than Live figures. */
+const MOTORSPORT_FIGURES: readonly OverlayMetricKey[] = ['engineRpm', 'gear', 'throttle', 'brakePressure', 'brakeSwitch', 'steering', 'lateralG', 'longitudinalG']; 
 
 const SHAPE_CHOICES: readonly { kind: ShapeKind; label: string }[] = [
   { kind: 'roundedRect', label: 'Rounded rectangle' },
@@ -208,8 +230,9 @@ export function canvasElementChoices(timeline: OverlayTimeline, still: StillImag
   const has = (id: string) => !timeline.unavailable && timeline.available.has(id);
   const live: CanvasElementChoice[] = LIVE_FIGURES.map(({ metric, label, missing }) => ({
     key: `metric:${metric}`,
-    label,
-    group: 'Live figures',
+    // AV-1301. A derived figure is listed as such, so it is chosen knowing it is not measured.
+    label: timeline.derivedMetrics?.has(`metric:${metric}`) ? `${label}${DERIVED_SUFFIX}` : label,
+    group: MOTORSPORT_FIGURES.includes(metric) ? 'Motorsport' : 'Live figures',
     available: has(`metric:${metric}`),
     ...(has(`metric:${metric}`) ? {} : { reason: missing }),
   }));
@@ -685,6 +708,15 @@ const WIDEST_VALUE: Record<OverlayMetricKey, number> = {
   climbDistanceLeft: 99_999,
   climbHeightLeft: 9999,
   heading: 359,
+  // AV-1301. The widest read: a gear is two digits, a switch reads Off, a pressure is a few hundred bar.
+  engineRpm: 20_000,
+  gear: 12,
+  throttle: 100,
+  brakePressure: 200,
+  brakeSwitch: 0,
+  steering: -540,
+  lateralG: -5,
+  longitudinalG: -5,
   // AV-1025. A stopwatch grows with the video, as the elapsed time does; a clock is a time of day in September 2026.
   maxSpeed: 20,
   maxHeartRate: 199,

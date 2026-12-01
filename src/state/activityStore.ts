@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Activity } from '../domain/activity';
+import type { Activity, ActivitySport } from '../domain/activity';
 import { ActivityError, toActivityError } from '../domain/errors';
 import { parseActivityFile } from '../parsers';
 import { useInteractionStore } from './interactionStore';
@@ -43,6 +43,12 @@ interface ActivityState extends ActivitySnapshot {
    * show beside the activity it kept.
    */
   replaceFile: (file: File) => Promise<ActivityError | undefined>;
+  /**
+   * AV-1301 (TD-109). Sets the open activity's sport for the session, for a file that did not say or
+   * said it wrongly. Replaces `metadata.sport` on the in-memory activity; the file is never touched, and
+   * every page that reads the activity (charts, stats, overlay, exports) follows.
+   */
+  setSport: (sport: ActivitySport) => void;
   clear: () => void;
 }
 
@@ -98,6 +104,12 @@ export const useActivityStore = create<ActivityState>((set) => ({
     loadGeneration += 1;
     useInteractionStore.getState().reset();
     set({ status: 'ready', activity, error: undefined, fileName: activity.source.fileName });
+  },
+
+  setSport(sport: ActivitySport) {
+    set((state) =>
+      state.activity ? { activity: { ...state.activity, metadata: { ...state.activity.metadata, sport } } } : state,
+    );
   },
 
   clear() {

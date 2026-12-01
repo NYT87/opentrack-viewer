@@ -472,6 +472,9 @@ input[type='color']:focus-visible {
    underline as a link. */
 .summary__title { width: fit-content; max-width: 100%; }
 .summary__title:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+.summary__sport { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 8px 0; }
+.summary__sport-label { font-weight: 600; font-size: var(--text-reading); }
+.summary__sport-help { margin: 0; color: var(--text-muted); font-size: var(--text-reading); }
 .summary__source { margin: 2px 0 0; color: var(--text-muted); font-size: var(--text-reading); overflow-wrap: anywhere; }
 .summary__note { margin: 14px 0 0; max-width: 60ch; color: var(--text-muted); font-size: var(--text-reading); text-wrap: pretty; }
 .summary__grid {

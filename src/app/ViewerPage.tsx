@@ -72,6 +72,7 @@ export function ViewerPage() {
   // settings change is not mistaken for a new file.
   const activity = useCleanedActivity(rawActivity);
   const clear = useActivityStore((state) => state.clear);
+  const setSport = useActivityStore((state) => state.setSport);
 
   const hoveredPointIndex = useInteractionStore((state) => state.hoveredPointIndex);
   const selectedPointIndex = useInteractionStore((state) => state.selectedPointIndex);
@@ -110,8 +111,9 @@ export function ViewerPage() {
     // Arriving on the page is not an event; only a change is. A file dropped
     // on an open activity replaces it without leaving the ready state, so a
     // new activity counts as a change too.
+    // The same activity with its sport set by hand (AV-1301) is the same activity: it keeps its id, and keeps focus.
     const replaced =
-      viewerState.status === 'ready' && previousOpen !== undefined && previousOpen !== viewerState.activity;
+      viewerState.status === 'ready' && previousOpen !== undefined && previousOpen.id !== viewerState.activity.id;
     if (previous === undefined || (previous === viewerState.status && !replaced)) return;
     const announce = (message: string) => {
       if (liveRef.current) liveRef.current.textContent = message;
@@ -342,6 +344,7 @@ export function ViewerPage() {
               activity={readyActivity}
               units={unitSystem}
               metric={resolvePerformanceMetric(readyActivity, performanceMetric)}
+              onSportChange={setSport}
             />
             {/*
               An activity with no coordinates says so once, here, instead of

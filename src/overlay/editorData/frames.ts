@@ -2,6 +2,7 @@ import type { OverlayMetricKey, OverlayTimeline } from '../timeline';
 import { addSeconds, formatStartTimecode, type SourceTimecode } from '../timecode';
 import { markerVisible, sampleActivityMs, type KeptRoute, type TooShortRoute } from '../privacyTrim';
 import { frameVideoTime } from '../export/plan';
+import { DERIVED_SUFFIX } from '../../domain/charts';
 
 /**
  * AV-1033 (TD-105). The overlay's numbers as data for an editor's own graphics: the figures sampled at
@@ -34,11 +35,23 @@ export const EDITOR_FIGURES: readonly EditorFigure[] = [
   { metric: 'temperature', key: 'temperature', label: 'Temperature', unit: '°C' },
   { metric: 'grade', key: 'grade', label: 'Grade', unit: '%' },
   { metric: 'heading', key: 'heading', label: 'Heading', unit: 'degrees' },
+  // AV-1301 (TD-109). A motorsport editor's channels: gear 0 neutral and -1 reverse, brake switch 1 on, steering and G positive to the right.
+  { metric: 'engineRpm', key: 'engineRpm', label: 'Engine RPM', unit: 'rpm' },
+  { metric: 'gear', key: 'gear', label: 'Gear', unit: 'gear' },
+  { metric: 'throttle', key: 'throttle', label: 'Throttle', unit: '%' },
+  { metric: 'brakePressure', key: 'brakePressure', label: 'Brake pressure', unit: 'bar' },
+  { metric: 'brakeSwitch', key: 'brakeSwitch', label: 'Brake switch', unit: 'on=1' },
+  { metric: 'steering', key: 'steering', label: 'Steering', unit: 'degrees' },
+  { metric: 'lateralG', key: 'lateralG', label: 'Lateral G', unit: 'g' },
+  { metric: 'longitudinalG', key: 'longitudinalG', label: 'Longitudinal G', unit: 'g' },
 ];
 
 /** The figures the timeline has a value for somewhere. */
-export const figuresOf = (timeline: Pick<OverlayTimeline, 'available'>): EditorFigure[] =>
-  EDITOR_FIGURES.filter((figure) => timeline.available.has(`metric:${figure.metric}`));
+export const figuresOf = (timeline: Pick<OverlayTimeline, 'available' | 'derivedMetrics'>): EditorFigure[] =>
+  EDITOR_FIGURES.filter((figure) => timeline.available.has(`metric:${figure.metric}`)).map((figure) =>
+    // AV-1301. A derived figure says so in the file as it does on the overlay.
+    timeline.derivedMetrics?.has(`metric:${figure.metric}`) ? { ...figure, label: `${figure.label}${DERIVED_SUFFIX}` } : figure,
+  );
 
 /** A number as a file writes it: six decimals at most, no exponent, no trailing zeros. */
 export const writeNumber = (value: number): string => String(Number(value.toFixed(6)));

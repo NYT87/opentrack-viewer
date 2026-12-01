@@ -11,6 +11,7 @@ const SPORT_NOUN: Partial<Record<ActivitySport, string>> = {
   swimming: 'Swim',
   skiing: 'Ski',
   rowing: 'Row',
+  motorsport: 'Drive',
 };
 
 /**

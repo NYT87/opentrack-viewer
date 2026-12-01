@@ -15,6 +15,7 @@ device identifier is committed here (plan §13, Fixture Policy).
 | `ride-with-speed.gpx` | A cycling activity at ~8 m/s with pedal cadence, for the speed chart and the running/cycling cadence split. |
 | `run-with-cadence.gpx` | A running activity with time, distance, cadence, and a stationary stretch that must appear as a pace gap. |
 | `simple-route-no-time.gpx` | Coordinates and elevation but no timestamps, so the time x-axis is unavailable. |
+| `motorsport-skidpan.gpx` | **A circle driven at 20 m/s**: thirty seconds, one point a second, on a made-up 80 m radius clockwise from 40.0, -3.0, with positions and times only and no sport stated, so the viewer's *Sport* choice turns derived G on. Lateral G is 20² / 80 / 9.80665 = 0.51 g to the right (`AV-1301`). |
 | `no-location.gpx` | Track points with elevation and time but no coordinates (an indoor session). |
 | `no-points.gpx` | Valid GPX with an empty track segment. |
 | `malformed.gpx` | Unclosed tag; must fail as `invalid_gpx_xml`. |
