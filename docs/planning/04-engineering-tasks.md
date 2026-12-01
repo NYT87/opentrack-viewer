@@ -1986,3 +1986,20 @@ Acceptance criteria:
 - **Not here, said in the TD and the issue:** RaceChrono, TrackAddict, Harry's LapTimer, AiM, MoTeC and RaceCapture exports need a real sample each, kept as a fixture with its owner's permission; until then they open through the CSV mapping. Proprietary binary formats (MoTeC `.ld`, AiM `.xrk`) are refused with how to export CSV from that software.
 - Nothing leaves the device.
 - Tests: each format from fixtures (synthetic files written for these tests); detection by content and extension; the mapping step, its pre-mapping and its memory per header layout (and that no value is stored); unit conversions; missing and bad values with their counts; a large log in the worker with progress and stop.
+
+#### AV-1303: Lap and Sector Timing: the Logger's Laps or Lines Drawn on the Map, Best and Theoretical Best, and a Predictive Delta
+
+Dependencies: AV-1301, AV-1302, AV-503
+
+GitHub issue #30. Laps can be read from a file but not timed on a circuit, and nothing measures sectors or the gap to a best lap.
+
+Acceptance criteria:
+- **Lines on the map.** In the viewer, *Lap timing* (for any activity with times and positions) lets the reader draw a start/finish line across the track on the map (two clicks, or two points placed with the keyboard, with a text alternative giving each end's coordinates), and up to 8 sector lines; each can be moved by its ends or removed. *Point to point* mode takes a start line and a separate finish line instead (a hill climb, an autocross).
+- **Crossings.** Where the route crosses a line, the time is interpolated between the two points either side (in a local flat projection). A crossing counts only in the direction of the first crossing of that line, and start/finish crossings closer than 10 s to the previous one are ignored, so GPS jitter at the line makes no lap. Nothing is timed across a recording gap.
+- **Logger laps.** A motorsport activity whose file states two or more laps with times is timed by them by default (*Laps from the file*); the reader can switch to their own lines. Sectors need lines.
+- **Results.** A lap list: each lap's time and its sector times, the best lap and the best of each sector marked, the theoretical best (the sum of the best sectors), the out lap (before the first crossing) and in lap (after the last) shown untimed. Times to the millisecond, and the precision said beside them (± half the log's median interval, e.g. "±0.05 s at 10 Hz"). A lap can be selected to highlight it on the map and charts, as file laps are today.
+- **Predictive delta.** One pure function gives, at any moment of a timed lap, the distance along the lap, the gap to the best lap at that distance (interpolated on the best lap's distance–time), and the predicted lap time (best lap + gap); exported for #31's overlay components, and shown in the viewer's readout while hovering a lap.
+- **Saved lines.** Lines are kept on this device (local storage) with the place they mark, offered again when an activity's route crosses a saved start/finish line, and listed with *Remove*; the privacy page says so. They are never put in a file or sent anywhere.
+- **The privacy trim** (TD-091) never changes timing, only drawing.
+- Tests: crossings on synthetic laps (direction, a near miss, GPS jitter at the line, the 10 s rule, a recording gap); interpolated crossing times; sector sums and the theoretical best; out and in laps; point to point; the predictive delta against a known lap; logger laps preferred and switchable; lines saved, offered again by place, and removed; a browser test drawing a line on the map and reading the lap list.
+

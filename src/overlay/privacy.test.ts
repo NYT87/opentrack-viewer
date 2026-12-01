@@ -131,13 +131,24 @@ describe('the overlay code can send nothing anywhere and keeps nothing (AV-1008)
     expect(violationsIn(store).filter((violation) => violation !== 'indexedDB')).toEqual([]);
   });
 
-  it('lets only two files keep anything in local storage: the display preferences and the column mappings (AV-1302, TD-110)', () => {
+  it('lets only three files keep anything in local storage: the display preferences, the column mappings and the timing lines (AV-1302, TD-110; AV-1303, TD-111)', () => {
     const users = sourceFiles(SRC).map((file) => relative(SRC, file)).filter((name) => violationsIn(readFileSync(join(SRC, name), 'utf8')).includes('localStorage'));
-    expect(users.sort()).toEqual(['domain/preferences.ts', 'parsers/csv/mappingMemory.ts']);
+    expect(users.sort()).toEqual(['domain/laps/savedLines.ts', 'domain/preferences.ts', 'parsers/csv/mappingMemory.ts']);
     // The mapping memory touches one key, and writes only the mapping it is handed (its test reads the stored JSON).
     const memory = readFileSync(join(SRC, 'parsers/csv/mappingMemory.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
     expect(memory.match(/localStorage\??\.(\w+)/g)?.sort()).toEqual(['localStorage?.getItem', 'localStorage?.setItem']);
     expect(violationsIn(memory).filter((violation) => violation !== 'localStorage')).toEqual([]);
+    // AV-1303 (TD-111). The timing lines touch one key, through get and set only, and send nothing.
+    const lines = readFileSync(join(SRC, 'domain/laps/savedLines.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    expect(lines.match(/localStorage\??\.(\w+)/g)?.sort()).toEqual(['localStorage?.getItem', 'localStorage?.setItem']);
+    expect(lines.match(/'opentrack\.[\w.]+'/g)).toEqual(["'opentrack.timingLines.v1'"]);
+    expect(violationsIn(lines).filter((violation) => violation !== 'localStorage')).toEqual([]);
+  });
+
+  it('keeps the rest of the timing code free of storage and the network (AV-1303)', () => {
+    const files = [...sourceFiles(join(SRC, 'domain/laps')).filter((file) => !file.endsWith('savedLines.ts')), join(SRC, 'state/lapTimingStore.ts'), join(SRC, 'components/LapTimingPanel.tsx'), join(SRC, 'components/useLapTiming.ts')];
+    expect(files.length).toBeGreaterThan(5);
+    for (const file of files) expect([relative(SRC, file), violationsIn(readFileSync(file, 'utf8'))]).toEqual([relative(SRC, file), []]);
   });
 
   describe('the guard itself catches what it is for', () => {

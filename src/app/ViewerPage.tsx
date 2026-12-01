@@ -12,6 +12,8 @@ import { RouteOverlayLink } from '../components/RouteOverlayLink';
 import { FileDropZone, describeFormats } from '../components/FileDropZone';
 import { LOG_TEXT_EXTENSIONS, SUPPORTED_FORMATS } from '../parsers/detectFormat';
 import { LapsPanel, hasUsefulLaps } from '../components/LapsPanel';
+import { LapTimingPanel } from '../components/LapTimingPanel';
+import { timingLineCollection, useLapTiming } from '../components/useLapTiming';
 import { MapPlaceholder } from '../components/MapPlaceholder';
 import { ACTIVITY_TITLE_ID, SummaryPanel } from '../components/SummaryPanel';
 import { buildSummaryStats } from '../components/summaryStats';
@@ -28,6 +30,7 @@ import { selectViewerState, useActivityStore } from '../state/activityStore';
 import { useCleanedActivity } from '../state/cleanupStore';
 import { CleanupPanel } from '../components/CleanupPanel';
 import { activePointIndex, useInteractionStore } from '../state/interactionStore';
+import { useLapTimingStore } from '../state/lapTimingStore';
 /**
  * MapLibre is by far the largest dependency, and an activity without a route
  * never needs it. Loading it on demand keeps it out of the initial bundle.
@@ -91,6 +94,20 @@ export function ViewerPage() {
   const setChartXAxisMode = useInteractionStore((state) => state.setChartXAxisMode);
 
   const activeIndex = activePointIndex({ hoveredPointIndex, selectedPointIndex });
+
+  // AV-1303 (TD-111). The lap list, and the lines (and the one being drawn) the map shows.
+  const timing = useLapTiming(activity);
+  const timingMode = useLapTimingStore((state) => state.mode);
+  const timingStart = useLapTimingStore((state) => state.start);
+  const timingFinish = useLapTimingStore((state) => state.finish);
+  const timingSectors = useLapTimingStore((state) => state.sectors);
+  const timingDrawing = useLapTimingStore((state) => state.drawing);
+  const placeTimingPoint = useLapTimingStore((state) => state.placePoint);
+  const setTimingMapCenter = useLapTimingStore((state) => state.setMapCenter);
+  const timingLines = useMemo(
+    () => timingLineCollection({ mode: timingMode, start: timingStart, finish: timingFinish, sectors: timingSectors }, timingDrawing),
+    [timingMode, timingStart, timingFinish, timingSectors, timingDrawing],
+  );
 
   /*
    * TD-056. Opening and closing a file each unmount the control the reader
@@ -226,13 +243,13 @@ export function ViewerPage() {
    */
   const lapRoute = useMemo(() => {
     if (!activity || selectedLapIndex === undefined) return undefined;
-    const lap = activity.laps?.find((entry) => entry.index === selectedLapIndex);
+    const lap = [...(activity.laps ?? []), ...timing.highlightLaps].find((entry) => entry.index === selectedLapIndex);
     const range = lap ? lapPointRange(activity, lap) : undefined;
     if (!range) return undefined;
 
     const slice = sliceActivity(activity, range);
     return slice.ok ? activityToRouteGeoJSON(slice.activity) : undefined;
-  }, [activity, selectedLapIndex]);
+  }, [activity, selectedLapIndex, timing.highlightLaps]);
 
   /**
    * Which laps can actually be picked out on the map. A lap whose points sit
@@ -320,6 +337,8 @@ export function ViewerPage() {
   // AV-011: only sections that actually render get a link.
   const laps = readyActivity.laps;
   const showLaps = hasUsefulLaps(laps);
+  // AV-1303: lines need a position and a time at the same points.
+  const showTiming = !route.isEmpty && timing.samples.length >= 2;
 
   // AV-516: no charts section, and no link to one, when nothing is chartable.
   const showCharts = hasAnyChart(readyActivity, resolvePerformanceMetric(readyActivity, performanceMetric));
@@ -328,6 +347,7 @@ export function ViewerPage() {
     { id: 'activity-overview', label: 'Overview' },
     ...(route.isEmpty ? [] : [{ id: 'activity-map', label: 'Map' }]),
     ...(showLaps ? [{ id: 'activity-laps', label: 'Laps' }] : []),
+    ...(showTiming ? [{ id: 'activity-lap-timing', label: 'Lap timing' }] : []),
     ...(showCharts ? [{ id: 'activity-charts', label: 'Charts' }] : []),
     { id: 'activity-export', label: 'Export' },
   ];
@@ -417,7 +437,11 @@ export function ViewerPage() {
                       marker={marker}
                       basemapEnabled={basemapEnabled}
                       onRouteHover={handleRouteHover}
-                      onRouteClick={setSelectedPoint}
+                      onRouteClick={timingDrawing ? undefined : setSelectedPoint}
+                      onMapClick={timingDrawing ? placeTimingPoint : undefined}
+                      timingLines={timingLines}
+                      drawing={timingDrawing !== undefined}
+                      onCenterChange={setTimingMapCenter}
                       units={unitSystem}
                       description={`Map of the route, ${formatDistance(readyActivity.derived?.distanceMeters, unitSystem)} from the blue start dot to the dark finish dot. The charts below step along it with the arrow keys.`}
                     />
@@ -425,6 +449,12 @@ export function ViewerPage() {
                 </section>
               )}
             </div>
+          )}
+
+          {showTiming && (
+            <section className="box" id="activity-lap-timing" tabIndex={-1}>
+              <LapTimingPanel key={readyActivity.id} timing={timing} />
+            </section>
           )}
 
           {showCharts && (

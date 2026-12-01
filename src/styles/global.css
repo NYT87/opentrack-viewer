@@ -1938,3 +1938,18 @@ input[type='range'].privacy-trim__handle { appearance: none; -webkit-appearance:
 .mapping__name { font-weight: 600; }
 .mapping__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; }
 .mapping__actions .setting__help { flex: 1 1 240px; margin: 0; }
+
+/* AV-1303. Lap timing: the lines, their coordinates and the lap table beside the map. */
+.lap-timing { display: flex; flex-direction: column; gap: 12px; }
+.lap-timing__group { border: 0; margin: 0; padding: 0; display: flex; gap: 16px; flex-wrap: wrap; font-size: var(--text-reading); }
+.lap-timing__group legend { padding: 0; margin-bottom: 4px; color: var(--text-muted); font-size: 12px; }
+.lap-timing__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.lap-timing__offer, .lap-timing__drawing { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; }
+.lap-timing__offer p, .lap-timing__drawing p { margin: 0 0 8px; }
+.lap-timing__lines, .lap-timing__saved ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: var(--text-reading); }
+.lap-timing__ends { display: flex; gap: 12px; flex-wrap: wrap; margin: 4px 0; }
+.lap-timing__coordinate { width: 9ch; font: inherit; font-variant-numeric: tabular-nums; }
+.lap-timing__best { font-weight: 700; }
+.lap-timing__theoretical th, .lap-timing__theoretical td { font-weight: 600; border-top: 2px solid var(--border); }
+.lap-timing:focus { outline: none; }
+.lap-timing:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

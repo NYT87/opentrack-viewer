@@ -660,3 +660,46 @@ describe('the route\'s ends (TD-056)', () => {
     expect((map.sources.get('activity-ends')?.data as { features: unknown[] }).features).toHaveLength(0);
   });
 });
+
+describe('ActivityMap timing lines (AV-1303)', () => {
+  beforeEach(() => resetMapLibreMock());
+
+  const lines = {
+    type: 'FeatureCollection' as const,
+    features: [
+      { type: 'Feature' as const, properties: { role: 'start' as const }, geometry: { type: 'LineString' as const, coordinates: [[-0.2, 51.6], [-0.1, 51.6]] } },
+    ],
+  };
+
+  it('draws the lines in a layer of their own and keeps them current', () => {
+    const { rerender } = renderMap({ timingLines: lines });
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    expect(map.layers.map((layer) => layer.id)).toEqual(expect.arrayContaining(['timing-lines-line', 'timing-lines-end']));
+    expect(map.sources.get('timing-lines')?.data).toEqual(lines);
+
+    const empty = { type: 'FeatureCollection' as const, features: [] };
+    rerender(<ActivityMap route={route} marker={emptyMarker} basemapEnabled timingLines={empty} />);
+    expect(map.sources.get('timing-lines')?.data).toEqual(empty);
+  });
+
+  it('makes the cursor a crosshair while a line is being drawn, and gives it back', () => {
+    const { rerender } = renderMap({ drawing: true });
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    expect(map.canvasContainer.style.cursor).toBe('crosshair');
+    rerender(<ActivityMap route={route} marker={emptyMarker} basemapEnabled drawing={false} />);
+    expect(map.canvasContainer.style.cursor).toBe('');
+  });
+
+  it('reports the map’s centre when the camera settles, wrapped to a real longitude', () => {
+    const onCenterChange = vi.fn();
+    renderMap({ onCenterChange });
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    expect(onCenterChange).toHaveBeenCalled();
+    map.view = { center: [181, 10] };
+    act(() => map.emit('moveend'));
+    expect(onCenterChange).toHaveBeenLastCalledWith({ lat: 10, lon: -179 });
+  });
+});

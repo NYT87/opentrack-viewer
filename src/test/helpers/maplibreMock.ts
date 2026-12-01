@@ -170,6 +170,11 @@ export class FakeMap {
 
   /** The camera as the reader left it: the last jump, or what a test moved it to. */
   view: Record<string, unknown> = {};
+  /** The element MapLibre sets the cursor on. */
+  readonly canvasContainer = document.createElement('div');
+  getCanvasContainer(): HTMLElement {
+    return this.canvasContainer;
+  }
   getCenter() {
     const [lng, lat] = (this.view.center as [number, number] | undefined) ?? [0, 0];
     return { lng, lat };
