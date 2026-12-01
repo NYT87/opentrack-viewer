@@ -6,7 +6,7 @@ import { joinPieces, splitCommon, type KmlCoord } from './kmlGeometry';
  * The KML layers page's model: the folders of every KML file opened, as
  * layers of placemarks, and the operations on them (merge, split off, split
  * shared roads, join, delete). Every operation returns a new project and
- * leaves the old one alone, so the page keeps history for Undo.
+ * leaves the old one alone.
  */
 export type KmlGeom = 'Point' | 'Line' | 'Other';
 
@@ -94,7 +94,9 @@ export function openKml(project: KmlProject, text: string, fileName: string): Op
   const groups = new Map<Element, Element[]>();
   doc.querySelectorAll('Placemark').forEach((pm) => {
     const folder = pm.parentElement ?? root;
-    groups.set(folder, [...(groups.get(folder) ?? []), pm]);
+    const group = groups.get(folder);
+    if (group) group.push(pm);
+    else groups.set(folder, [pm]);
   });
 
   const source = `${fileName} · ${docName}`;
@@ -145,10 +147,14 @@ function lineCoords(project: KmlProject, id: number): KmlCoord[] {
   return found.feature.coords!;
 }
 
+/** The layer `target` names, making it first when it is a new layer in a group. */
+function resolveTarget(project: KmlProject, target: MoveTarget, newLayerName: string): [KmlProject, number] {
+  return 'source' in target ? [addLayer(project, target.source, newLayerName), project.nextId] : [project, target.layerId];
+}
+
 /** Adds features (ids already taken) to `target`; a new layer for them is named `newLayerName`. */
 function addFeatures(project: KmlProject, target: MoveTarget, newLayerName: string, features: KmlFeature[]): KmlProject {
-  const p = 'source' in target ? addLayer(project, target.source, newLayerName) : project;
-  const layerId = 'source' in target ? project.nextId : target.layerId;
+  const [p, layerId] = resolveTarget(project, target, newLayerName);
   return { ...p, layers: p.layers.map((l) => (l.id === layerId ? { ...l, open: true, features: [...l.features, ...features] } : l)) };
 }
 
@@ -201,8 +207,7 @@ export function mergeLayers(project: KmlProject, target: MoveTarget): KmlProject
   const sel = project.layers.filter((l) => !l.hidden);
   if (!sel.length) return project;
   // A new layer takes the first ticked layer's name.
-  const p = 'source' in target ? addLayer(project, target.source, sel[0]!.name) : project;
-  const layerId = 'source' in target ? project.nextId : target.layerId;
+  const [p, layerId] = resolveTarget(project, target, sel[0]!.name);
   const features = sel.flatMap((l) => l.features);
   return {
     ...p,
@@ -223,8 +228,7 @@ const ticked = (l: KmlLayer, f: KmlFeature) => !l.hidden && !f.hidden;
 export function moveTicked(project: KmlProject, target: MoveTarget): KmlProject {
   const items = project.layers.flatMap((l) => l.features.filter((f) => ticked(l, f)));
   if (!items.length) return project;
-  const p = 'source' in target ? addLayer(project, target.source) : project;
-  const layerId = 'source' in target ? project.nextId : target.layerId;
+  const [p, layerId] = resolveTarget(project, target, 'New layer');
   const layers = p.layers.map((l) => {
     const kept = l.features.filter((f) => !ticked(l, f));
     return l.id === layerId ? { ...l, hidden: false, open: true, features: [...kept, ...items] } : { ...l, features: kept };

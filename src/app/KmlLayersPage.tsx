@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { Feature, FeatureCollection } from 'geojson';
 import { download } from '../components/ExportPanel';
 import { FileDropZone } from '../components/FileDropZone';
@@ -73,10 +73,16 @@ function saveKml(project: KmlProject, source: string) {
   download(new Blob([exportKml(project, name)], { type: 'application/vnd.google-earth.kml+xml' }), `${name}.kml`);
 }
 
-function boxOf(coords: KmlCoord[]): [number, number, number, number] {
-  const lons = coords.map((c) => c[0]!);
-  const lats = coords.map((c) => c[1]!);
-  return [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+/** A loop, not `Math.min(...all)`: spreading 150k+ points overflows the call stack. */
+export function boxOf(coords: KmlCoord[]): [number, number, number, number] {
+  const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [lon, lat] of coords) {
+    box[0] = Math.min(box[0], lon!);
+    box[1] = Math.min(box[1], lat!);
+    box[2] = Math.max(box[2], lon!);
+    box[3] = Math.max(box[3], lat!);
+  }
+  return box;
 }
 
 /**
@@ -99,6 +105,11 @@ export function KmlLayersPage() {
   const mapRef = useRef<HTMLElement>(null);
   const [view, setView] = useState<{ key: number; box: [number, number, number, number] }>();
 
+  const latest = useRef(project);
+  useEffect(() => {
+    latest.current = project;
+  }, [project]);
+
   const lines = allLines(project);
   const liveSel = selLines.filter((id) => lines.some((x) => x.feature.id === id));
 
@@ -120,22 +131,30 @@ export function KmlLayersPage() {
   const fitTo = (coords: KmlCoord[]) => coords.length && setView((v) => ({ key: (v?.key ?? 0) + 1, box: boxOf(coords) }));
 
   const openFiles = async (files: File[]) => {
-    let next = project;
+    const texts = await Promise.all(files.map((file) => file.text().catch(() => undefined)));
+    // The project as it is now, not when the files were dropped: an edit made
+    // while a big file was being read is kept.
+    let next = latest.current;
     const refused: string[] = [];
     const found: { file: string; href: string }[] = [];
-    for (const file of files) {
+    const added: KmlCoord[] = [];
+    files.forEach((file, i) => {
       try {
-        const opened = openKml(next, await file.text(), file.name);
+        if (texts[i] === undefined) throw new Error('the file could not be read');
+        const before = next.layers.length;
+        const opened = openKml(next, texts[i], file.name);
         next = opened.project;
         found.push(...opened.links.map((href) => ({ file: file.name, href })));
+        // A loop, not a spread: one long track can hold more points than a call takes arguments.
+        for (const l of next.layers.slice(before)) for (const f of l.features) for (const c of f.coords ?? []) added.push(c);
       } catch (error) {
         refused.push(`${file.name} could not be read: ${error instanceof Error ? error.message : String(error)}`);
       }
-    }
+    });
     commit(next);
     setNotes(refused);
     setLinks((l) => [...l, ...found]);
-    fitTo(next.layers.flatMap((l) => (l.hidden ? [] : l.features.flatMap((f) => (f.hidden ? [] : (f.coords ?? []))))));
+    fitTo(added);
   };
 
   const toggleLine = (id: number) => setSelLines((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -313,7 +332,11 @@ export function KmlLayersPage() {
                             ref={(el) => { if (el) el.indeterminate = !l.hidden && l.features.some((f) => f.hidden); }}
                             onChange={(e) => tickLayer(l.id, e.target.checked)} />
                           <input key={l.name} className="input kml-row__name" aria-label="Layer name" defaultValue={l.name} onKeyDown={blurOnEnter}
-                            onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== l.name && commit({ ...project, layers: project.layers.map((x) => (x.id === l.id ? { ...x, name: e.target.value.trim() } : x)) })} />
+                            onBlur={(e) => {
+                              const name = e.target.value.trim();
+                              if (!name) e.target.value = l.name;
+                              else if (name !== l.name) commit({ ...project, layers: project.layers.map((x) => (x.id === l.id ? { ...x, name } : x)) });
+                            }} />
                           <button type="button" className="icon-button kml-row__end" aria-label={`Delete ${l.name}`} title="Delete layer"
                             onClick={() => commit(deleteLayers(project, [l.id]))}>
                             <Icon d={TRASH} />

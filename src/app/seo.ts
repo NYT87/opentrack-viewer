@@ -91,7 +91,7 @@ const ROUTE_METADATA: Record<string, RouteMetadata> = {
     // Describes the tool, never a file someone has open.
     description:
       'Open several KML files, merge and regroup their layers, split tracks where they share a road, ' +
-      'join pieces into a new track and save one KML. Everything happens in this browser tab.',
+      'join pieces into a new track and save each group as KML. Everything happens in this browser tab.',
   },
   [ROUTES.terms]: {
     title: `Terms and Conditions — ${SITE_NAME}`,

@@ -102,6 +102,21 @@ describe('KML layers page', () => {
     expect(layer).toBeChecked();
   });
 
+  it('finds the edges of a track too long to spread into Math.min', async () => {
+    const { boxOf } = await import('./KmlLayersPage');
+    const track = Array.from({ length: 200_000 }, (_, i) => [i * 1e-5, 1 + (i % 2)]);
+    expect(boxOf(track)).toEqual([0, 1, 199_999 * 1e-5, 2]);
+  });
+
+  it('puts a layer name back when it is cleared', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml'));
+    const name = await screen.findByRole('textbox', { name: 'Layer name' });
+    await userEvent.clear(name);
+    await userEvent.tab();
+    expect(name).toHaveValue('Synthetic KML document');
+  });
+
   it('names a file it cannot read', async () => {
     render(<App />);
     await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('malformed.kml', 'application/vnd.google-earth.kml+xml'));
