@@ -34,6 +34,8 @@ export const ROUTES = {
   mapVideo: '/map-video',
   /** AV-1035. The editor guides: an index here and `/guides/<slug>` for each (TD-107). */
   guides: '/guides',
+  /** KML files are regrouped, split and joined on a page of their own, and saved as KML. */
+  kmlLayers: '/kml-layers',
 } as const;
 
 /**
@@ -46,4 +48,5 @@ export const TOOLS_ITEMS = [
   { to: ROUTES.overlays, label: 'Overlays' },
   { to: ROUTES.routeBuilder, label: 'Route Builder' },
   { to: ROUTES.mapVideo, label: 'Map video' },
+  { to: ROUTES.kmlLayers, label: 'KML layers' },
 ] as const;

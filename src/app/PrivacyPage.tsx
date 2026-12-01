@@ -76,7 +76,7 @@ export function PrivacyPage() {
           </p>
           <ul>
             <li>
-              <strong>OpenStreetMap</strong>, for the maps in the viewer and the Route Builder.
+              <strong>OpenStreetMap</strong>, for the maps in the viewer, the Route Builder and KML layers.
             </li>
             <li>
               <strong>OpenFreeMap</strong>, or <strong>MapTiler</strong> with your own key, for

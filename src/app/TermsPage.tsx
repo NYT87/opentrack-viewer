@@ -42,7 +42,7 @@ export function TermsPage() {
           <h3 className="prose__title">Maps are the exception</h3>
           <p>
             When a map is shown, your browser requests tiles from a third-party tile provider:
-            OpenStreetMap for the viewer and the Route Builder; OpenFreeMap, or MapTiler with your
+            OpenStreetMap for the viewer, the Route Builder and KML layers; OpenFreeMap, or MapTiler with your
             own key, for the map video, the map image and the overlay&rsquo;s route inset; and
             terrain tiles hosted on Amazon Web Services for the map video&rsquo;s 3D terrain.
             Those requests reveal the approximate area you are looking at, and are subject to that

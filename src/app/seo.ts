@@ -92,6 +92,13 @@ const ROUTE_METADATA: Record<string, RouteMetadata> = {
       'OpenTrack Viewer collects nothing: no account, no cookies, no analytics. What it keeps in ' +
       'your browser, and what the map providers see when a map is shown.',
   },
+  [ROUTES.kmlLayers]: {
+    title: `Merge and edit KML layers — ${SITE_NAME}`,
+    // Describes the tool, never a file someone has open.
+    description:
+      'Open several KML files, merge and regroup their layers, split tracks where they share a road, ' +
+      'join pieces into a new track and save each group as KML. Everything happens in this browser tab.',
+  },
   [ROUTES.terms]: {
     title: `Terms and Conditions — ${SITE_NAME}`,
     description:

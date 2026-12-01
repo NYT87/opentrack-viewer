@@ -74,8 +74,8 @@ describe('routing (AV-006)', () => {
     // Every format is read; the caption says which are also written.
     expect(screen.getAllByText('Read · Write')).toHaveLength(3);
     expect(screen.getAllByText('Read only')).toHaveLength(1);
-    // KML is read, not written, and the homepage must not claim otherwise (AV-762).
-    expect(screen.getByText(/conversion to GPX, FIT or TCX\. Not written\./)).toBeInTheDocument();
+    // KML is converted only to other formats; it is written only by KML layers (AV-762).
+    expect(screen.getByText(/conversion to GPX, FIT or TCX\. Saved as KML only from KML layers\./)).toBeInTheDocument();
     expect(screen.queryByText('Planned')).not.toBeInTheDocument();
   });
 

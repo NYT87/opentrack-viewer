@@ -1,0 +1,418 @@
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import type { Feature, FeatureCollection } from 'geojson';
+import { download } from '../components/ExportPanel';
+import { FileDropZone } from '../components/FileDropZone';
+import { MapPlaceholder } from '../components/MapPlaceholder';
+import { Modal } from '../components/Modal';
+import {
+  EMPTY_PROJECT,
+  addLayer,
+  addSource,
+  allLines,
+  deleteLayers,
+  deleteSource,
+  renameSource,
+  deleteFeatures,
+  exportKml,
+  joinTracks,
+  lineColor,
+  POINT_COLOR,
+  mergeLayers,
+  moveTicked,
+  openKml,
+  splitTracks,
+  type KmlFeature,
+  type KmlLayer,
+  type KmlProject,
+} from '../kml/kmlLayers';
+import type { KmlCoord } from '../kml/kmlGeometry';
+import { useInteractionStore } from '../state/interactionStore';
+
+const KmlMap = lazy(() => import('../components/KmlMap').then((m) => ({ default: m.KmlMap })));
+
+/** Google My Maps takes at most this many layers per map. */
+const MY_MAPS_LAYER_LIMIT = 10;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** The target popup's words, per action. */
+const PICK = {
+  move: { title: 'Move ticked items', action: 'Move', label: (n: number) => `Move ${plural(n, 'ticked item')} to` },
+  merge: { title: 'Merge ticked layers', action: 'Merge', label: (n: number) => `Merge ${plural(n, 'ticked layer')} into` },
+  join: { title: 'Join into a track', action: 'Join', label: (n: number) => `Add the track joined from ${plural(n, 'picked line')} to` },
+  split: { title: 'Split shared roads', action: 'Split', label: (n: number) => `Put the pieces of ${plural(n, 'picked line')} in` },
+};
+/** The popup's choice that makes a new group to put the result in. */
+const NEW_FILE = 'newfile';
+/** Each kind's glyph and name; drawn in the colour the map uses for it. */
+const GEOM_ICON: Record<KmlFeature['geom'], { d: string; label: string }> = {
+  Line: { d: 'M3 17l6-6 4 4 8-8', label: 'Line' },
+  Point: { d: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', label: 'Point' },
+  Other: { d: 'M12 3l9 7-3 11H6L3 10z', label: 'Other shape, not drawn on the map' },
+};
+const geomColor = (f: KmlFeature) => (f.geom === 'Line' ? lineColor(f.id) : f.geom === 'Point' ? POINT_COLOR : undefined);
+
+const PLUS = 'M12 5v14M5 12h14';
+const TRASH = 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6';
+
+/** A stroked 24×24 glyph, drawn like the Settings button's. */
+function Icon({ d }: { d: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** Enter in a name box commits it, as leaving the box does. */
+const blurOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  if (e.key === 'Enter') e.currentTarget.blur();
+};
+
+/** Downloads `project` as one KML, named after `source` (its file name, or a section heading). */
+function saveKml(project: KmlProject, source: string) {
+  const name = source.split(' · ')[0]!.replace(/\.kml$/i, '');
+  download(new Blob([exportKml(project, name)], { type: 'application/vnd.google-earth.kml+xml' }), `${name}.kml`);
+}
+
+/** A loop, not `Math.min(...all)`: spreading 150k+ points overflows the call stack. */
+export function boxOf(coords: KmlCoord[]): [number, number, number, number] {
+  const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [lon, lat] of coords) {
+    box[0] = Math.min(box[0], lon!);
+    box[1] = Math.min(box[1], lat!);
+    box[2] = Math.max(box[2], lon!);
+    box[3] = Math.max(box[3], lat!);
+  }
+  return box;
+}
+
+/**
+ * KML layers: open several KML files (Google My Maps exports, say), regroup
+ * their folders, cut tracks where they share a road, join pieces into a new
+ * track, and save each file as KML. Ported from the kml4dummies proof of
+ * concept. Nothing leaves the tab but map tiles.
+ */
+export function KmlLayersPage() {
+  const basemapEnabled = useInteractionStore((state) => state.basemapEnabled);
+  const [project, setProject] = useState<KmlProject>(EMPTY_PROJECT);
+  const [selLines, setSelLines] = useState<number[]>([]);
+  const [notes, setNotes] = useState<string[]>([]);
+  const [links, setLinks] = useState<{ file: string; href: string }[]>([]);
+  const [tol, setTol] = useState('20');
+  const [removeOriginals, setRemoveOriginals] = useState(false);
+  const [moveTarget, setMoveTarget] = useState('');
+  /** Which action the target popup is open for. */
+  const [picking, setPicking] = useState<keyof typeof PICK>();
+  const mapRef = useRef<HTMLElement>(null);
+  const [view, setView] = useState<{ key: number; box: [number, number, number, number] }>();
+
+  const latest = useRef(project);
+  useEffect(() => {
+    latest.current = project;
+  }, [project]);
+
+  const lines = allLines(project);
+  const liveSel = selLines.filter((id) => lines.some((x) => x.feature.id === id));
+
+  /** Every edit goes through here. */
+  const commit = (next: KmlProject, notice?: string) => {
+    setProject(next);
+    setNotes(notice ? [notice] : []);
+  };
+  const updateLayer = (id: number, change: (l: KmlLayer) => KmlLayer) =>
+    setProject((p) => ({ ...p, layers: p.layers.map((l) => (l.id === id ? change(l) : l)) }));
+  /** A layer's tick sets all its items'; an item's tick sets the layer's to "any item ticked". */
+  const tickLayer = (id: number, on: boolean) =>
+    updateLayer(id, (l) => ({ ...l, hidden: !on, features: l.features.map((f) => ({ ...f, hidden: !on })) }));
+  const tickItem = (layerId: number, id: number, on: boolean) =>
+    updateLayer(layerId, (l) => {
+      const features = l.features.map((f) => (f.id === id ? { ...f, hidden: !on } : f));
+      return { ...l, features, hidden: features.every((f) => f.hidden) };
+    });
+  const fitTo = (coords: KmlCoord[]) => coords.length && setView((v) => ({ key: (v?.key ?? 0) + 1, box: boxOf(coords) }));
+
+  const openFiles = async (files: File[]) => {
+    const texts = await Promise.all(files.map((file) => file.text().catch(() => undefined)));
+    // The project as it is now, not when the files were dropped: an edit made
+    // while a big file was being read is kept.
+    let next = latest.current;
+    const refused: string[] = [];
+    const found: { file: string; href: string }[] = [];
+    const added: KmlCoord[] = [];
+    files.forEach((file, i) => {
+      try {
+        if (texts[i] === undefined) throw new Error('the file could not be read');
+        const before = next.layers.length;
+        const opened = openKml(next, texts[i], file.name);
+        next = opened.project;
+        found.push(...opened.links.map((href) => ({ file: file.name, href })));
+        // A loop, not a spread: one long track can hold more points than a call takes arguments.
+        for (const l of next.layers.slice(before)) for (const f of l.features) for (const c of f.coords ?? []) added.push(c);
+      } catch (error) {
+        refused.push(`${file.name} could not be read: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+    commit(next);
+    setNotes(refused);
+    setLinks((l) => [...l, ...found]);
+    fitTo(added);
+  };
+
+  const toggleLine = (id: number) => setSelLines((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+
+  const data = useMemo<FeatureCollection>(() => {
+    const features: Feature[] = [];
+    for (const l of project.layers)
+      for (const f of l.features) {
+        if (l.hidden || f.hidden || !f.coords) continue;
+        features.push(
+          f.geom === 'Line'
+            ? { type: 'Feature', properties: { id: f.id, color: lineColor(f.id), selected: liveSel.includes(f.id) }, geometry: { type: 'LineString', coordinates: f.coords } }
+            : { type: 'Feature', properties: { id: f.id, name: f.name }, geometry: { type: 'Point', coordinates: f.coords[0]! } },
+        );
+      }
+    return { type: 'FeatureCollection', features };
+    // liveSel is derived each render; selLines is its source.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, selLines]);
+
+  // One tick per layer and item: shown on the map, and used by Merge and Move.
+  const tickedLayers = project.layers.filter((l) => !l.hidden);
+  const tickedItems = tickedLayers.flatMap((l) => l.features.filter((f) => !f.hidden));
+  // Split needs two lines to compare.
+  const pickCount = { move: tickedItems.length, merge: tickedLayers.length, join: liveSel.length, split: liveSel.length > 1 ? liveSel.length : 0 };
+  // The chosen target, or the first file's new layer once the chosen one is gone (deleted, renamed).
+  const targets = [...project.sources.flatMap((source) => [`new:${source}`, ...project.layers.filter((l) => l.source === source).map((l) => `layer:${l.id}`)]), NEW_FILE];
+  const target = targets.includes(moveTarget) ? moveTarget : (targets[0] ?? '');
+
+  return (
+    <main className="page">
+      <div className="page__inner">
+        <header className="page__header">
+          <h2 className="page__title">KML layers</h2>
+          <p className="page__intro">
+            Open KML files, such as Google My Maps exports, and tidy them into one: merge layers, move
+            items between them, split tracks where they share a road, join pieces into a new track,
+            and save each file as KML. Everything happens in this browser tab; nothing is uploaded.
+          </p>
+        </header>
+
+        <FileDropZone
+          testId="kml-input"
+          acceptedExtensions={['kml']}
+          multiple
+          onFiles={(files) => void openFiles(files)}
+          title="Open KML files"
+          subtitle="Each folder in a file becomes a layer."
+        />
+
+        {(notes.length > 0 || links.length > 0) && (
+          <section className="prose" aria-label="Notes" role="status">
+            {notes.map((n) => <p key={n}>{n}</p>)}
+            {links.map((l) => (
+              <p key={l.file + l.href}>
+                {l.file} only links to data online, which this page cannot fetch. Open{' '}
+                <a href={l.href} target="_blank" rel="noreferrer noopener">the linked file</a>, save it, then open it here.
+              </p>
+            ))}
+          </section>
+        )}
+
+        {project.sources.length > 0 && (
+          <>
+            <section className="box" aria-label="KML map" ref={mapRef}>
+              <Suspense fallback={<MapPlaceholder reason="loading" />}>
+                <KmlMap data={data} basemapEnabled={basemapEnabled} view={view} onLineClick={toggleLine} />
+              </Suspense>
+            </section>
+
+            {picking && (
+              <Modal title={PICK[picking].title} closeLabel="Close" onClose={() => setPicking(undefined)}>
+                <label className="editor__field">
+                  <span className="summary__label">{PICK[picking].label(pickCount[picking])}</span>
+                  <select className="select" value={target} onChange={(e) => setMoveTarget(e.target.value)}>
+                    {project.sources.map((source) => (
+                      <optgroup key={source} label={source}>
+                        <option value={`new:${source}`}>A new layer in {source}</option>
+                        {project.layers.filter((l) => l.source === source).map((l) => (
+                          <option key={l.id} value={`layer:${l.id}`}>{l.name}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                    <option value={NEW_FILE}>A new layer in a new group</option>
+                  </select>
+                </label>
+                {picking === 'split' && (
+                  <>
+                    <label className="editor__mode">
+                      Roads within <input className="input kml-tol" inputMode="decimal" aria-label="Tolerance in metres" value={tol} onChange={(e) => setTol(e.target.value)} /> m count as one
+                    </label>
+                    <label className="editor__mode">
+                      <input type="checkbox" checked={removeOriginals} onChange={(e) => setRemoveOriginals(e.target.checked)} /> remove the original lines
+                    </label>
+                  </>
+                )}
+                <p className="video__actions">
+                  <button type="button" className="button button--primary" disabled={!target || !pickCount[picking]}
+                    onClick={() => {
+                      // A new group is made first, then filled like any other.
+                      const base = target === NEW_FILE ? addSource(project) : project;
+                      const to = target === NEW_FILE ? { source: base.sources.at(-1)! }
+                        : target.startsWith('new:') ? { source: target.slice(4) } : { layerId: Number(target.slice(6)) };
+                      if (picking === 'move') commit(moveTicked(base, to));
+                      else if (picking === 'merge') commit(mergeLayers(base, to));
+                      else if (picking === 'join') commit(joinTracks(base, liveSel, to));
+                      else {
+                        const r = splitTracks(base, liveSel, to, Number(tol) || 20, removeOriginals);
+                        commit(r.project, `Made ${r.pieces} pieces.`);
+                      }
+                      if (picking === 'join' || picking === 'split') setSelLines([]);
+                      setPicking(undefined);
+                    }}>
+                    {PICK[picking].action}
+                  </button>
+                  <button type="button" className="button" onClick={() => setPicking(undefined)}>
+                    Cancel
+                  </button>
+                </p>
+              </Modal>
+            )}
+
+            <section className="prose" aria-label="Layers">
+              <div className="kml-row kml-file">
+                <h3 className="prose__title kml-row__name">Layers</h3>
+                <button type="button" className="icon-button kml-row__end" aria-label="Move ticked items" title="Move ticked items"
+                  disabled={!tickedItems.length} onClick={() => setPicking('move')}>
+                  <Icon d="M4 12h14M13 6l6 6-6 6" />
+                </button>
+                <button type="button" className="icon-button" aria-label="Merge ticked layers" title="Merge ticked layers"
+                  disabled={!tickedLayers.length} onClick={() => setPicking('merge')}>
+                  <Icon d="M6 4v5a6 6 0 0 0 6 6 6 6 0 0 0 6-6V4M12 15v6" />
+                </button>
+                <button type="button" className="icon-button" aria-label="Add a new group" title="Add a new group"
+                  onClick={() => commit(addSource(project))}>
+                  <Icon d={PLUS} />
+                </button>
+              </div>
+              {project.sources.map((source) => (
+                <div key={source}>
+                  <div className="kml-row kml-file">
+                    <input key={source} className="input kml-row__name" aria-label="File name" defaultValue={source}
+                      onKeyDown={blurOnEnter}
+                      onBlur={(e) => {
+                        const next = renameSource(project, source, e.target.value);
+                        if (next !== project) commit(next);
+                        else e.target.value = source;
+                      }} />
+                    <button type="button" className="icon-button kml-row__end" aria-label={`Add a layer to ${source}`} title="Add a layer to this file"
+                      onClick={() => commit(addLayer(project, source))}>
+                      <Icon d={PLUS} />
+                    </button>
+                    <button type="button" className="icon-button" aria-label={`Save ${source} as KML`} title="Save this file's layers as KML"
+                      onClick={() => saveKml({ ...project, layers: project.layers.filter((l) => l.source === source) }, source)}>
+                      <Icon d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+                    </button>
+                    <button type="button" className="icon-button" aria-label={`Delete ${source}`} title="Delete this file's layers"
+                      onClick={() => commit(deleteSource(project, source))}>
+                      <Icon d={TRASH} />
+                    </button>
+                  </div>
+                  {project.layers.filter((l) => l.source === source).length > MY_MAPS_LAYER_LIMIT && (
+                    <p>This file has more than {MY_MAPS_LAYER_LIMIT} layers: Google My Maps takes at most {MY_MAPS_LAYER_LIMIT} per map.</p>
+                  )}
+                  <ul className="kml-list">
+                    {project.layers.filter((l) => l.source === source).map((l) => (
+                      <li key={l.id}>
+                        <div className="kml-row">
+                          <button type="button" className="icon-button" aria-expanded={!!l.open} aria-label={`Items of ${l.name}`} title={l.open ? 'Hide items' : 'Show items'}
+                            onClick={() => updateLayer(l.id, (x) => ({ ...x, open: !x.open }))}>
+                            <Icon d={l.open ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} />
+                          </button>
+                          <input type="checkbox" aria-label={`Tick ${l.name}`} title="Shown on the map, and used by Merge and Move" checked={!l.hidden}
+                            // Mixed when some items are ticked and some are not.
+                            ref={(el) => { if (el) el.indeterminate = !l.hidden && l.features.some((f) => f.hidden); }}
+                            onChange={(e) => tickLayer(l.id, e.target.checked)} />
+                          <input key={l.name} className="input kml-row__name" aria-label="Layer name" defaultValue={l.name} onKeyDown={blurOnEnter}
+                            onBlur={(e) => {
+                              const name = e.target.value.trim();
+                              if (!name) e.target.value = l.name;
+                              else if (name !== l.name) commit({ ...project, layers: project.layers.map((x) => (x.id === l.id ? { ...x, name } : x)) });
+                            }} />
+                          <button type="button" className="icon-button kml-row__end" aria-label={`Delete ${l.name}`} title="Delete layer"
+                            onClick={() => commit(deleteLayers(project, [l.id]))}>
+                            <Icon d={TRASH} />
+                          </button>
+                        </div>
+                        {l.open && (
+                          <ul className="kml-list kml-list--items">
+                            {l.features.map((f) => (
+                              <li key={f.id} className="kml-row">
+                                <input type="checkbox" aria-label={`Tick ${f.name}`} title="Shown on the map, and moved by Move" checked={!f.hidden}
+                                  onChange={(e) => tickItem(l.id, f.id, e.target.checked)} />
+                                <span className="kml-row__geom" style={{ color: geomColor(f) }} role="img" aria-label={GEOM_ICON[f.geom].label} title={GEOM_ICON[f.geom].label}>
+                                  <Icon d={GEOM_ICON[f.geom].d} />
+                                </span>
+                                <span className="kml-row__name">{f.name}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </section>
+
+            <section className="prose" aria-label="Tracks">
+              <div className="kml-row kml-file">
+                <h3 className="prose__title kml-row__name">Tracks</h3>
+                <button type="button" className="icon-button kml-row__end" aria-label="Split shared roads" title="Split shared roads"
+                  disabled={liveSel.length < 2} onClick={() => setPicking('split')}>
+                  <Icon d="M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12" />
+                </button>
+                <button type="button" className="icon-button" aria-label="Join into a track" title="Join into a track"
+                  disabled={!liveSel.length} onClick={() => setPicking('join')}>
+                  <Icon d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+                </button>
+                <button type="button" className="icon-button" aria-label="Clear picks" title="Clear picks"
+                  disabled={!liveSel.length} onClick={() => setSelLines([])}>
+                  <Icon d="M18 6L6 18M6 6l12 12" />
+                </button>
+                <button type="button" className="icon-button" aria-label="Delete picked lines" title="Delete picked lines"
+                  disabled={!liveSel.length} onClick={() => { commit(deleteFeatures(project, liveSel)); setSelLines([]); }}>
+                  <Icon d={TRASH} />
+                </button>
+              </div>
+              <p>Pick lines here or on the map. The number is the order Join follows.</p>
+              <ul className="kml-list">
+                {lines.map(({ feature: f, layer: l }) => {
+                  const n = liveSel.indexOf(f.id);
+                  return (
+                    <li key={f.id} className="kml-row">
+                      {/* Picked, the colour box gives way to the order Join follows. */}
+                      <span className="kml-row__slot">
+                        {n >= 0 ? <span className="kml-row__order">{n + 1}</span> : <span className="kml-row__swatch" style={{ background: lineColor(f.id) }} />}
+                      </span>
+                      <input type="checkbox" id={`kml-line-${f.id}`} checked={n >= 0} onChange={() => toggleLine(f.id)} />
+                      <label className="kml-row__name" htmlFor={`kml-line-${f.id}`}>
+                        <span className="kml-row__title">{f.name}</span>
+                        <span className="kml-row__sub">{l.name} · {f.coords!.length} pts</span>
+                      </label>
+                      <button type="button" className="icon-button" aria-label={`Zoom to ${f.name}`} title="Zoom to" onClick={() => {
+                          fitTo(f.coords!);
+                          const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                          mapRef.current?.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+                        }}>
+                        <Icon d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          </>
+        )}
+      </div>
+    </main>
+  );
+}
