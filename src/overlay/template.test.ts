@@ -355,6 +355,53 @@ describe('the elevation profile in a layout (AV-1211)', () => {
   });
 });
 
+describe('climbs on the elevation profile and their figures (AV-1036)', () => {
+  const profile = component({ id: 'elevation-profile', type: 'elevationProfile', rect: { x: 0.05, y: 0.8, width: 0.6, height: 0.15 } });
+  const roundTrip = (made: OverlayComponent) => {
+    const parsed = parseOverlayTemplate(serializeOverlayTemplate({ ...template, components: [made] }));
+    return parsed.ok ? parsed.template.components[0]! : undefined;
+  };
+
+  it('saves the option with the component, and writes nothing where it is off', () => {
+    const marked = { ...profile, elevationProfile: { climbs: true } };
+    expect(roundTrip(marked)).toEqual(marked);
+    expect(roundTrip({ ...profile, elevationProfile: { climbs: false } })).toEqual(profile);
+    expect(serializeOverlayTemplate({ ...template, components: [profile] })).not.toContain('elevationProfile":');
+  });
+
+  it('opens an older layout, or one with a bad option, unchanged: no shading, no text', () => {
+    const read = (extra: object) => {
+      const parsed = parseOverlayTemplate(JSON.stringify({ version: 2, components: [{ id: 'p', type: 'elevationProfile', rect, ...extra }] }));
+      return parsed.ok ? parsed.template.components[0]! : undefined;
+    };
+    expect(read({})!.elevationProfile).toBeUndefined();
+    expect(read({ elevationProfile: { climbs: 'yes' } })!.elevationProfile).toBeUndefined();
+    expect(read({ elevationProfile: 7 })!.elevationProfile).toBeUndefined();
+    expect(read({ elevationProfile: { climbs: true } })!.elevationProfile).toEqual({ climbs: true });
+    // Only a profile has it.
+    const other = parseOverlayTemplate(JSON.stringify({ version: 2, components: [{ id: 'b', type: 'progress', rect, elevationProfile: { climbs: true } }] }));
+    expect(other.ok && other.template.components[0]!.elevationProfile).toBeUndefined();
+  });
+
+  it('writes the two figures in the reader’s units, and not at all between climbs', () => {
+    const ride = makeActivity(Array.from({ length: 9 }, (_, i) => ({ time: at(i), distanceMeters: i * 100, elevationMeters: [100, 100, 100, 110, 120, 130, 140, 120, 120][i] })));
+    const timeline = buildOverlayTimeline(ride, { video: { durationSeconds: 8 } });
+    const figures = ['climbDistanceLeft', 'climbHeightLeft'].map((metric) =>
+      component({ id: metric, type: 'text', source: { kind: 'metric', metric: metric as 'climbDistanceLeft' } }),
+    );
+    const read = (units: 'metric' | 'imperial', t: number) =>
+      figures.map((figure) => {
+        const ready = resolveOverlayComponent({ ...template, components: figures }, figure, timeline.sampleAt(t), timeline, units);
+        return ready.status === 'ready' ? [ready.label, ready.text] : ready.status;
+      });
+    expect(read('metric', 2)).toEqual([['Distance to the top', '400 m'], ['Height to the top', '40 m']]);
+    expect(read('metric', 3)).toEqual([['Distance to the top', '300 m'], ['Height to the top', '30 m']]);
+    expect(read('imperial', 2)).toEqual([['Distance to the top', '0.25 mi'], ['Height to the top', '131 ft']]);
+    expect(read('metric', 0)).toEqual(['hidden', 'hidden']);
+    expect(read('metric', 7)).toEqual(['hidden', 'hidden']);
+  });
+});
+
 describe('a figure’s label and value, styled apart (AV-1015, TD-083)', () => {
   const read = (components: object[], version = 2) => {
     const parsed = parseOverlayTemplate(JSON.stringify({ version, name: 'Canvas', style: {}, components }));

@@ -26,6 +26,9 @@ export const METRIC_MISSING: Record<OverlayMetricKey, string> = {
   temperature: 'This activity has no temperature.',
   grade: 'This activity has no gradient: it needs a recorded grade, or elevation and 50 m of distance.',
   climb: ELEVATION_MISSING,
+  // AV-1036 (TD-108). A climb is found from elevation along a distance.
+  climbDistanceLeft: 'This activity has no climbs to count down: it needs elevation and distance.',
+  climbHeightLeft: 'This activity has no climbs to count down: it needs elevation and distance.',
   heading: 'This activity has no heading: it needs positions, and 20 m of movement.',
   // AV-1025 (TD-094).
   maxSpeed: 'This activity has no speed: it needs positions or a recorded speed, and times.',

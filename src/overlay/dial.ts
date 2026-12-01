@@ -141,6 +141,8 @@ const NON_NEGATIVE = new Set<string>([
   'metric:elapsed',
   'metric:moving',
   'metric:climb',
+  'metric:climbDistanceLeft',
+  'metric:climbHeightLeft',
   'metric:heading',
   // AV-1025. Totals, rates of a total and times so far do not go below zero; a vertical speed and an elevation may.
   'metric:maxSpeed',

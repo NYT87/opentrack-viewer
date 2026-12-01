@@ -3,7 +3,8 @@ import type { Activity } from '../domain/activity';
 import { computeDistance } from '../domain/stats';
 import { makeActivity } from '../test/helpers/activity';
 import { activityThrough, straightNorth } from '../test/helpers/mapVideoRoutes';
-import { MAX_PROFILE_COLUMNS, projectProfile } from './elevationProfile';
+import { MAX_PROFILE_COLUMNS, climbShading, climbToTopText, projectProfile } from './elevationProfile';
+import { findClimbs } from '../domain/climbs';
 import { buildOverlayTimeline } from './timeline';
 
 /** 1 km north, 10 m a point, up from 100 m to 200 m at the middle and back down. */
@@ -229,5 +230,37 @@ describe('the profile as a case of the series (AV-1019, TD-087)', () => {
   it('has its distance measured as the timeline measures it', () => {
     expect(projectProfile(hill)!.axis).toBe('distance');
     expect(projectProfile(hill)!.last - projectProfile(hill)!.first).toBeCloseTo(computeDistance(hill.points).totalMeters!, 6);
+  });
+});
+
+describe('the climbs on the profile (AV-1036)', () => {
+  it('shades the line from a climb’s start to its top, on the profile’s own axis', () => {
+    // 100 m up to the middle of the kilometre, 100 m down.
+    const climbs = findClimbs(hill.points, computeDistance(hill.points).cumulativeMeters);
+    expect(climbs).toHaveLength(1);
+    const [shape, ...more] = climbShading(projectProfile(hill)!, climbs);
+    expect(more).toEqual([]);
+    expect(shape![0]![0]).toBeCloseTo(0, 6);
+    expect(shape![shape!.length - 1]![0]).toBeCloseTo(0.5, 6);
+    // Under the line: the shape's own heights are the line's.
+    expect(Math.min(...shape!.map(([, y]) => y))).toBeCloseTo(0.12, 6);
+  });
+
+  it('shades nothing where there is no climb, or no distance to place one by', () => {
+    expect(climbShading(projectProfile(hill)!, [])).toEqual([]);
+    const byTime = makeActivity(Array.from({ length: 5 }, (_, i) => ({ time: new Date(i * 1000), elevationMeters: 100 + 30 * i })));
+    const profile = projectProfile(byTime)!;
+    expect(profile.axis).toBe('time');
+    expect(climbShading(profile, [{ startIndex: 0, topIndex: 4, startDistance: 0, topDistance: 4, startElevation: 100, topElevation: 220, gainMeters: 120, lengthMeters: 4, averageGrade: 30 }])).toEqual([]);
+  });
+
+  it('writes the distance and the height left in the reader’s units, at the top too', () => {
+    expect(climbToTopText(1200, 85, 'metric')).toBe('1.2 km · 85 m to the top');
+    expect(climbToTopText(850, 85, 'metric')).toBe('850 m · 85 m to the top');
+    expect(climbToTopText(0, 0, 'metric')).toBe('0 m · 0 m to the top');
+    expect(climbToTopText(1200, 85, 'imperial')).toBe('0.7 mi · 279 ft to the top');
+    expect(climbToTopText(100, 10, 'imperial')).toBe('328 ft · 33 ft to the top');
+    // 999.6 m is never written "1000 m".
+    expect(climbToTopText(999.6, 1, 'metric')).toBe('1.0 km · 1 m to the top');
   });
 });

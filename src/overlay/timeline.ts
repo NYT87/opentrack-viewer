@@ -2,6 +2,7 @@ import type { Activity, ActivityPoint, Coordinate } from '../domain/activity';
 import { toValidCoordinate } from '../domain/activity';
 import { deriveSpeed } from '../domain/series';
 import { computeDistance, elevationClimb } from '../domain/stats';
+import { findClimbs } from '../domain/climbs';
 import { zoneIndex, type ZoneTimes } from './zones';
 import type { SplitSources, SplitStreams } from './splits';
 import { BRIDGE_GAP_SECONDS, DEFAULT_PAUSE_SETTINGS, isBelowPauseSpeed, isStopped, movingSteps, type PauseSettings, type PauseStep } from '../domain/pause';
@@ -36,6 +37,9 @@ export type OverlayMetricKey =
   | 'moving'
   /** AV-1016. Elevation gained so far, by the summary's own rule (TD-084). */
   | 'climb'
+  /** AV-1036 (TD-108). On a climb, the distance and the height left to its top; no value between climbs. */
+  | 'climbDistanceLeft'
+  | 'climbHeightLeft'
   /** AV-1019. The direction of travel in degrees, 0 north, 90 east (TD-087). */
   | 'heading'
   /** AV-1025 (TD-094). The highest speed, heart rate or power up to the moment, held through a stop. */
@@ -70,6 +74,8 @@ export const OVERLAY_METRIC_KEYS: readonly OverlayMetricKey[] = [
   'elapsed',
   'moving',
   'climb',
+  'climbDistanceLeft',
+  'climbHeightLeft',
   'heading',
   'maxSpeed',
   'maxHeartRate',
@@ -347,6 +353,9 @@ interface DerivedStreams {
   moving: (number | undefined)[];
   /** AV-1016. Elevation gained up to each point, by point index; see `elevationClimb`. */
   climb: (number | undefined)[];
+  /** AV-1036 (TD-108). Distance and height left to the top of the climb a point is on, by point index; absent off a climb. */
+  climbDistanceLeft: (number | undefined)[];
+  climbHeightLeft: (number | undefined)[];
   /** AV-1024. Whether the step that ends at a point (by point index) is moving by the shared pause rule, runs of slow steps included. */
   movingStep: Map<number, boolean>;
   /** AV-1019. The recorded grade where there is one, else the derived one; see `deriveGrade`. */
@@ -432,6 +441,8 @@ function metricReaders(streams: DerivedStreams): Record<OverlayMetricKey, Reader
     elapsed: ({ seconds }) => seconds,
     moving: ({ index }) => finite(moving[index]),
     climb: ({ index }) => finite(climb[index]),
+    climbDistanceLeft: ({ index }) => finite(streams.climbDistanceLeft[index]),
+    climbHeightLeft: ({ index }) => finite(streams.climbHeightLeft[index]),
     heading: ({ index }) => finite(heading[index]),
     // AV-1025 (TD-094). The totals so far, by point; `sampleAt` writes them again for a moment between two points.
     maxSpeed: ({ index }) => finite(streams.maxSpeed[index]),
@@ -556,6 +567,9 @@ const NEVER_SMOOTHED: readonly OverlayMetricKey[] = [
   'elapsed',
   'moving',
   'climb',
+  // AV-1036. A count down to a top is a distance to a place, not a quantity to average.
+  'climbDistanceLeft',
+  'climbHeightLeft',
   // AV-1025. A maximum, an extreme, an average so far, a stopwatch and a clock are totals or times: a mean of them is not a number the activity ever had.
   'maxSpeed',
   'maxHeartRate',
@@ -646,15 +660,36 @@ function timedPointsOf(activity: Activity): { points: TimedPoint[]; firstMs: num
   return { points: timed.map(({ point, index, ms }) => ({ point, index, seconds: (ms - firstMs) / 1000 })), firstMs, lastMs };
 }
 
+/**
+ * AV-1036 (TD-108). For each point on a climb (from its start to its top), the distance and the height
+ * left to the top, never below 0; no value for a point off every climb, or without that reading.
+ */
+function climbFigures(points: ActivityPoint[], distance: (number | undefined)[]): { climbDistanceLeft: (number | undefined)[]; climbHeightLeft: (number | undefined)[] } {
+  const climbDistanceLeft: (number | undefined)[] = new Array(points.length).fill(undefined);
+  const climbHeightLeft: (number | undefined)[] = new Array(points.length).fill(undefined);
+  for (const climb of findClimbs(points, distance)) {
+    for (let i = climb.startIndex; i <= climb.topIndex; i += 1) {
+      const meters = finite(distance[i]);
+      const elevation = finite(points[i]!.elevationMeters);
+      if (meters !== undefined) climbDistanceLeft[i] = Math.max(0, climb.topDistance - meters);
+      if (elevation !== undefined) climbHeightLeft[i] = Math.max(0, climb.topElevation - elevation);
+    }
+  }
+  return { climbDistanceLeft, climbHeightLeft };
+}
+
 /** Every stream the timeline reads that is derived from the points, by point index. */
 function deriveStreams(activity: Activity, points: TimedPoint[], pause: PauseSettings, startMs: number): { derived: DerivedStreams; distance: (number | undefined)[] } {
   const distance = computeDistance(activity.points).cumulativeMeters;
   const size = activity.points.length;
   const { moving, movingStep } = movingSoFar(points, distance, size, pause);
   const speed = deriveSpeed(activity);
+  const { climbDistanceLeft, climbHeightLeft } = climbFigures(activity.points, distance);
   return {
     distance,
     derived: {
+      climbDistanceLeft,
+      climbHeightLeft,
       distance,
       speed,
       moving,
@@ -780,6 +815,11 @@ export function buildOverlayTimeline(
   const available = new Set<string>();
   for (const { id, read } of sources) {
     if (points.some((timedPoint) => read(timedPoint) !== undefined)) available.add(id);
+  }
+  // AV-1036. The climb figures are offered wherever there is elevation and distance to find a climb by; between climbs they have no value and are not drawn.
+  for (const id of ['metric:climbDistanceLeft', 'metric:climbHeightLeft']) {
+    if (available.has('metric:elevation') && available.has('metric:distance')) available.add(id);
+    else available.delete(id);
   }
   // Pace needs speed *and* movement; elapsed needs nothing but time.
   if (!points.some(({ index }) => paceFromSpeed(finite(derived.speed[index])) !== undefined)) {

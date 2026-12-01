@@ -1675,6 +1675,20 @@ Acceptance criteria:
 - **Linked** from the export panel's editor choice and the data panel, and from the app's navigation where other guides or help pages are; every link resolves (a test).
 - Tests: the routes render; the links from the panels resolve; a docs check that every guide names a version and carries the not-yet-checked note or its screenshots.
 
+#### AV-1036: Climbs: Found in the Activity, With the Distance and Height Left to the Top
+
+Dependencies: AV-1016, AV-1019, AV-1025, AV-1211, TD-087
+
+GitHub issue #71, split from #18. The elevation profile shows the whole ride but says nothing of the climb the rider is on, and nothing in the app knows where a climb starts or ends.
+
+Acceptance criteria:
+- **Finding climbs.** One pure function finds the climbs of an activity from its elevation along its distance: a climb runs from a low point to the high point that follows, gaining at least 25 m at an average grade of at least 3 %; a dip of less than 10 m on the way up does not end it, and two rises with such a dip between them are one climb. A climb never spans a recording gap (a new segment), and points with no elevation or distance are skipped as the elevation gain skips them. Each climb has its start and top (index, distance, elevation), its length, its gain and its average grade.
+- **Two live figures.** *Distance to the top* (the distance left to the current climb's top, in the reader's units) and *Height to the top* (the elevation left, m or ft). On a climb they count down to 0 at its top; between climbs, and on an activity with no climb, they have no value and the figure is not drawn. They are ordinary figures (label, units, decimals, smoothing does not apply), in the canvas's Add list and in the predefined registry (*Any sport*), offered disabled with the reason when the activity has no elevation or no distance.
+- **On the elevation profile.** An option *Mark the climbs* (off by default; on for the predefined profile entries) shades each climb's stretch under the profile line; while the moment is on a climb, the profile writes "1.2 km · 85 m to the top" beside the cursor, in the reader's units.
+- **The same everywhere.** The preview and every export draw it through the one renderer; the map video's profile too.
+- **Layouts.** The option is saved with the component within template version 2; older layouts open unchanged (no shading, no text).
+- Tests: detection on flat, rolling (no climb), one long climb, two climbs split by a real descent, a short dip inside a climb, noise, a gap between segments; the figures at a climb's start, middle and top and between climbs; units; the option's round trip and an older layout unchanged; a browser test reading an exported frame for the shading and the text.
+
 ### Epic E11: Route Builder and Custom Track Export
 
 #### AV-1101: Define Route Draft Domain Model

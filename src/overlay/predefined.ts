@@ -92,6 +92,9 @@ const plain =
   (key: CanvasElementKey): Build =>
   (template, size, timeline, units) => [newCanvasComponent(template, key, size, timeline, units)];
 
+/** AV-1036 (TD-108). The predefined profile marks the climbs; the plain one from the Add list does not. */
+const profileWithClimbs: Build = (template, size, timeline, units) => [{ ...newCanvasComponent(template, 'elevationProfile', size, timeline, units), elevationProfile: { climbs: true } }];
+
 export const PREDEFINED_ENTRIES: readonly PredefinedEntry[] = [
   // Cycling
   { id: 'cycling.speed', name: 'Speed', sport: 'cycling', needs: ['metric:speed'], missing: METRIC_MISSING.speed, build: figure('metric:speed', { smoothing: 2 }) },
@@ -110,7 +113,7 @@ export const PREDEFINED_ENTRIES: readonly PredefinedEntry[] = [
   { id: 'cycling.max-speed', name: 'Max speed so far', sport: 'cycling', needs: ['metric:maxSpeed'], missing: METRIC_MISSING.maxSpeed, build: plain('metric:maxSpeed') },
   { id: 'cycling.average-speed', name: 'Average speed so far', sport: 'cycling', needs: ['metric:averageSpeed'], missing: METRIC_MISSING.averageSpeed, build: plain('metric:averageSpeed') },
   { id: 'cycling.vertical-speed', name: 'Vertical speed', sport: 'cycling', needs: ['metric:verticalSpeed'], missing: METRIC_MISSING.verticalSpeed, build: figure('metric:verticalSpeed', { smoothing: 5 }) },
-  { id: 'cycling.elevation-profile', name: 'Elevation profile', sport: 'cycling', needs: ['metric:elevation'], missing: ELEVATION_MISSING, build: plain('elevationProfile') },
+  { id: 'cycling.elevation-profile', name: 'Elevation profile', sport: 'cycling', needs: ['metric:elevation'], missing: ELEVATION_MISSING, build: profileWithClimbs },
   { id: 'cycling.splits', name: 'Splits', sport: 'cycling', needs: ['splits'], missing: SPLITS_MISSING, build: splits('speed') },
   // Running
   { id: 'running.pace', name: 'Pace', sport: 'running', needs: ['metric:pace'], missing: METRIC_MISSING.pace, build: figure('metric:pace', { smoothing: 5 }) },
@@ -128,8 +131,11 @@ export const PREDEFINED_ENTRIES: readonly PredefinedEntry[] = [
   { id: 'any.highest-elevation', name: 'Highest elevation so far', sport: 'any', needs: ['metric:elevationHighest'], missing: METRIC_MISSING.elevationHighest, build: plain('metric:elevationHighest') },
   { id: 'any.stopwatch', name: 'Stopwatch', sport: 'any', needs: ['metric:stopwatch'], missing: METRIC_MISSING.stopwatch, build: plain('metric:stopwatch') },
   { id: 'any.clock', name: 'Clock', sport: 'any', needs: ['metric:clock'], missing: METRIC_MISSING.clock, build: plain('metric:clock') },
+  // AV-1036 (TD-108). Counted down on a climb; offered wherever there is elevation and distance, drawn only on a climb.
+  { id: 'any.climb-distance-left', name: 'Distance to the top', sport: 'any', needs: ['metric:climbDistanceLeft'], missing: METRIC_MISSING.climbDistanceLeft, build: plain('metric:climbDistanceLeft') },
+  { id: 'any.climb-height-left', name: 'Height to the top', sport: 'any', needs: ['metric:climbHeightLeft'], missing: METRIC_MISSING.climbHeightLeft, build: plain('metric:climbHeightLeft') },
   { id: 'any.compass', name: 'Compass', sport: 'any', needs: ['metric:heading'], missing: METRIC_MISSING.heading, build: plain('compass') },
-  { id: 'any.elevation-profile', name: 'Elevation profile', sport: 'any', needs: ['metric:elevation'], missing: ELEVATION_MISSING, build: plain('elevationProfile') },
+  { id: 'any.elevation-profile', name: 'Elevation profile', sport: 'any', needs: ['metric:elevation'], missing: ELEVATION_MISSING, build: profileWithClimbs },
   { id: 'any.progress', name: 'Progress bar', sport: 'any', needs: [], missing: '', build: plain('progress') },
   { id: 'any.route', name: 'Route inset', sport: 'any', needs: ['route'], missing: NO_ROUTE, build: plain('route') },
 ];

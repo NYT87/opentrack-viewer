@@ -479,6 +479,8 @@ export interface OverlayComponent {
    * value over this many seconds, 0 to 30. Absent is off, as 0 is.
    */
   smoothing?: { windowSeconds: number };
+  /** AV-1036 (TD-108). `elevationProfile`: `climbs` shades each climb under the line and writes what is left to the top. Absent is off, as an older layout has it. */
+  elevationProfile?: { climbs?: boolean };
   /** AV-1030 (TD-102). `image`: the picture, its fit and its opacity. */
   image?: OverlayImageSetting;
   /** AV-1029 (TD-101). The part of the video it is shown for, with fades. Absent is the whole video. */
@@ -710,6 +712,7 @@ function parseComponent(value: unknown): OverlayComponent | string {
   if (componentType === 'gradient') component.gradient = parseGradientSetting(value.gradient);
   if (componentType === 'compass') component.compass = parseCompassSetting(value.compass);
   if (componentType === 'splits') component.splits = parseSplitsSettings(value.splits);
+  if (componentType === 'elevationProfile' && isRecord(value.elevationProfile) && value.elevationProfile.climbs === true) component.elevationProfile = { climbs: true };
   // AV-1025. A stopwatch's start and a clock's zone and format, read by name; absent members are the defaults, and an older layout has neither.
   if ((componentType === 'text' || componentType === 'gauge') && source?.kind === 'metric') {
     if (source.metric === 'stopwatch') {
@@ -1110,6 +1113,9 @@ const METRIC_LABELS: Record<OverlayMetricKey, string> = {
   elapsed: 'Time',
   moving: 'Moving time',
   climb: 'Climb so far',
+  // AV-1036 (TD-108).
+  climbDistanceLeft: 'Distance to the top',
+  climbHeightLeft: 'Height to the top',
   heading: 'Heading',
   // AV-1025 (TD-094). On the overlay a label is short; the Add list's names say "so far" (`FIGURE_NAMES`).
   maxSpeed: 'Max speed',
@@ -1206,9 +1212,11 @@ function formatMetric(metric: OverlayMetricKey, value: number, units: UnitSystem
       // Standing still (TD-080).
       return value > 0 ? formatPace(value, units) : `0:00 ${paceUnitLabel(units)}`;
     case 'distance':
+    case 'climbDistanceLeft':
       return formatDistance(value, units);
     case 'elevation':
     case 'climb':
+    case 'climbHeightLeft':
       return formatElevation(value, units);
     case 'temperature':
       return formatTemperature(value, units);
@@ -1266,9 +1274,11 @@ export function formatMetricWith(metric: OverlayMetricKey, value: number, units:
     case 'averageMovingSpeed':
       return imperial ? fixed((value * 3600) / 1609.344, 'mph') : fixed((value * 3600) / 1000, 'km/h');
     case 'distance':
+    case 'climbDistanceLeft':
       return imperial ? fixed(value / 1609.344, 'mi') : fixed(value / 1000, 'km');
     case 'elevation':
     case 'climb':
+    case 'climbHeightLeft':
     case 'elevationLowest':
     case 'elevationHighest':
       return imperial ? fixed(value * 3.28084, 'ft') : fixed(value, 'm');
