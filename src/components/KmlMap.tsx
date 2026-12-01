@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Map as MapLibreMap, NavigationControl, type GeoJSONSource, type MapLayerMouseEvent } from 'maplibre-gl';
+import { Map as MapLibreMap, NavigationControl, Popup, type GeoJSONSource, type MapLayerMouseEvent } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 // Importing ActivityMap also registers MapLibre's worker URL and its CSS, which this map needs as much.
 import { DEFAULT_BASEMAP_STYLE, fitToBounds, withBasemapVisibility } from './ActivityMap';
@@ -10,7 +10,7 @@ const LINE_LAYER = 'kml-lines';
 const POINT_LAYER = 'kml-points';
 
 export interface KmlMapProps {
-  /** Lines carry `id`, `color` and `selected`; points carry nothing the map reads. */
+  /** Lines carry `id`, `color` and `selected`; points carry `name`, shown when pressed. */
   data: FeatureCollection;
   basemapEnabled: boolean;
   /** Where to look: a new `key` moves the camera to `box` ([west, south, east, north]). */
@@ -63,6 +63,17 @@ export function KmlMap({ data, basemapEnabled, view, onLineClick }: KmlMapProps)
         const id = event.features?.[0]?.properties?.id;
         if (typeof id === 'number') clickRef.current(id);
       });
+      map.on('click', POINT_LAYER, (event: MapLayerMouseEvent) => {
+        const point = event.features?.[0];
+        const name = point?.properties?.name;
+        if (point?.geometry.type !== 'Point' || typeof name !== 'string' || !name) return;
+        // setText, not setHTML: the name comes from the file.
+        new Popup({ offset: 8 }).setLngLat(point.geometry.coordinates as [number, number]).setText(name).addTo(map);
+      });
+      for (const layer of [LINE_LAYER, POINT_LAYER]) {
+        map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
+      }
       setReady(true);
     });
     return () => {

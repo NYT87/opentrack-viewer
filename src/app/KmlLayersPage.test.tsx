@@ -3,13 +3,21 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 // jsdom has no WebGL.
+const popups = vi.hoisted(() => [] as { at: unknown; text: string }[]);
 vi.mock('maplibre-gl', async () => {
   const { FakeMap, setWorkerUrl } = await import('../test/helpers/maplibreMock');
+  class Popup {
+    at: unknown;
+    setLngLat(at: unknown) { this.at = at; return this; }
+    setText(text: string) { popups.push({ at: this.at, text }); return this; }
+    addTo() { return this; }
+  }
   return {
-    default: { Map: FakeMap, NavigationControl: class {}, ScaleControl: class { setUnit() {} }, setWorkerUrl },
+    default: { Map: FakeMap, NavigationControl: class {}, ScaleControl: class { setUnit() {} }, setWorkerUrl, Popup },
     Map: FakeMap,
     NavigationControl: class {}, ScaleControl: class { setUnit() {} },
     setWorkerUrl,
+    Popup,
   };
 });
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}));
@@ -115,6 +123,17 @@ describe('KML layers page', () => {
     await userEvent.clear(name);
     await userEvent.tab();
     expect(name).toHaveValue('Synthetic KML document');
+  });
+
+  it('shows a point\'s name when it is pressed on the map', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml'));
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    popups.length = 0;
+    act(() => map.emit('click', { features: [{ properties: { name: 'Summit' }, geometry: { type: 'Point', coordinates: [1, 2] } }] }, 'kml-points'));
+    expect(popups).toEqual([{ at: [1, 2], text: 'Summit' }]);
   });
 
   it('names a file it cannot read', async () => {

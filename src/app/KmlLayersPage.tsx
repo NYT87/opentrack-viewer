@@ -167,7 +167,7 @@ export function KmlLayersPage() {
         features.push(
           f.geom === 'Line'
             ? { type: 'Feature', properties: { id: f.id, color: lineColor(f.id), selected: liveSel.includes(f.id) }, geometry: { type: 'LineString', coordinates: f.coords } }
-            : { type: 'Feature', properties: { id: f.id }, geometry: { type: 'Point', coordinates: f.coords[0]! } },
+            : { type: 'Feature', properties: { id: f.id, name: f.name }, geometry: { type: 'Point', coordinates: f.coords[0]! } },
         );
       }
     return { type: 'FeatureCollection', features };
