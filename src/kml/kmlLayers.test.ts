@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import { readFixture } from '../test/helpers/fixtures';
+import {
+  EMPTY_PROJECT,
+  addLayer,
+  addSource,
+  allLines,
+  deleteFeatures,
+  deleteSource,
+  renameSource,
+  splitTracks,
+  exportKml,
+  joinTracks,
+  mergeLayers,
+  moveTicked,
+  openKml,
+  type KmlProject,
+} from './kmlLayers';
+
+const route = readFixture('route-linestring.kml');
+const twoFiles = () => openKml(openKml(EMPTY_PROJECT, route, 'a.kml').project, route, 'b.kml').project;
+const tick = (p: KmlProject, pick: (layerIndex: number) => boolean): KmlProject => ({
+  ...p,
+  layers: p.layers.map((l, i) => ({ ...l, hidden: !pick(i) })),
+});
+
+describe('KML layers', () => {
+  it('opens each file as layers, with style ids kept apart per file', () => {
+    const p = twoFiles();
+    expect(p.layers).toHaveLength(2);
+    expect(p.layers[0]!.features[0]).toMatchObject({ name: 'Riverside loop', geom: 'Line' });
+    expect(p.layers[0]!.features[0]!.coords).toHaveLength(5);
+    expect(p.styles.join()).toContain('id="f1-route"');
+    expect(p.styles.join()).toContain('id="f2-route"');
+    expect(p.layers[1]!.features[0]!.xml).toContain('#f2-route');
+  });
+
+  it('refuses a file with a DTD, and broken XML', () => {
+    expect(() => openKml(EMPTY_PROJECT, '<!DOCTYPE x><kml/>', 'x.kml')).toThrow();
+    expect(() => openKml(EMPTY_PROJECT, '<kml><Document>', 'x.kml')).toThrow();
+  });
+
+  it('lists only web links from a NetworkLink file', () => {
+    const kml = (href: string) => `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><NetworkLink><Link><href>${href}</href></Link></NetworkLink></Document></kml>`;
+    expect(openKml(EMPTY_PROJECT, kml('https://example.com/a.kml'), 'n.kml').links).toEqual(['https://example.com/a.kml']);
+    expect(openKml(EMPTY_PROJECT, kml('javascript:alert(1)'), 'n.kml').links).toEqual([]);
+  });
+
+  it('merges ticked layers into a new layer in a file, or into an existing layer', () => {
+    const p = twoFiles();
+    const toNew = mergeLayers(tick(p, () => true), { source: p.sources[1]! });
+    expect(toNew.layers).toHaveLength(1);
+    expect(toNew.layers[0]).toMatchObject({ name: p.layers[0]!.name, source: p.sources[1] });
+    expect(toNew.layers[0]!.features).toHaveLength(2);
+    // Into a layer that is itself ticked: its items are not doubled.
+    const intoTicked = mergeLayers(tick(p, () => true), { layerId: p.layers[1]!.id });
+    expect(intoTicked.layers.map((l) => [l.id, l.features.length])).toEqual([[p.layers[1]!.id, 2]]);
+    // Into an unticked layer.
+    const intoOther = mergeLayers(tick(p, (i) => i === 0), { layerId: p.layers[1]!.id });
+    expect(intoOther.layers.map((l) => [l.id, l.features.length])).toEqual([[p.layers[1]!.id, 2]]);
+  });
+
+  it('moves ticked items to a new layer in a file, or into an existing layer, and drops the emptied one', () => {
+    const p = twoFiles();
+    // Only the first layer is ticked, so only its item moves.
+    const ticked = tick(p, (i) => i === 0);
+    const toNew = moveTicked(ticked, { source: p.sources[1]! });
+    expect(toNew.layers.map((l) => [l.source, l.name, l.features.length])).toEqual([
+      [p.sources[1], p.layers[1]!.name, 1],
+      [p.sources[1], 'New layer', 1],
+    ]);
+    const toExisting = moveTicked(ticked, { layerId: p.layers[1]!.id });
+    expect(toExisting.layers).toHaveLength(1);
+    // Moved into an unticked layer, which is shown again so the items do not vanish.
+    expect(toExisting.layers[0]).toMatchObject({ hidden: false });
+    expect(toExisting.layers[0]!.features).toHaveLength(2);
+  });
+
+  it('joins lines into a new "My tracks" layer in a file, or into an existing layer, and deletes features', () => {
+    const p = twoFiles();
+    const ids = allLines(p).map((x) => x.feature.id);
+    const joined = joinTracks(p, ids, { source: p.sources[0]! });
+    const mine = joined.layers.find((l) => l.name === 'My tracks')!;
+    expect(mine).toMatchObject({ source: p.sources[0] });
+    expect(mine.features[0]).toMatchObject({ name: 'My track', geom: 'Line' });
+    expect(deleteFeatures(joined, ids).layers.map((l) => l.name)).toEqual(['My tracks']);
+    const intoExisting = joinTracks(p, ids, { layerId: p.layers[1]!.id });
+    expect(intoExisting.layers[1]!.features.map((f) => f.name)).toEqual(['Riverside loop', 'My track']);
+  });
+
+  it('splits picked lines into "Track pieces" in a file, and can remove the originals', () => {
+    const p = twoFiles();
+    const ids = allLines(p).map((x) => x.feature.id);
+    // Two copies of one route: one shared piece.
+    const { project: split, pieces } = splitTracks(p, ids, { source: p.sources[1]! }, 20, true);
+    expect(pieces).toBe(1);
+    expect(split.layers.map((l) => [l.source, l.name, l.features.length])).toEqual([[p.sources[1], 'Track pieces', 1]]);
+    expect(split.layers[0]!.features[0]!.name).toBe('1. common: Riverside loop + Riverside loop');
+  });
+
+  it('exports a KML that opens again with the same layers', () => {
+    const p = joinTracks(twoFiles(), allLines(twoFiles()).map((x) => x.feature.id), { source: 'b' }, 'Ride & <co>');
+    const again = openKml(EMPTY_PROJECT, exportKml(p), 'merged.kml').project;
+    expect(again.layers.map((l) => [l.name, l.features.length])).toEqual(p.layers.map((l) => [l.name, l.features.length]));
+    expect(again.layers[2]!.features[0]!.name).toBe('Ride & <co>');
+  });
+
+  it('adds an empty file and a layer in it, which a later delete does not sweep away', () => {
+    const p = addLayer(addSource(twoFiles()), 'New group 1');
+    expect(p.sources.at(-1)).toBe('New group 1');
+    expect(p.layers.at(-1)).toMatchObject({ name: 'New layer', source: 'New group 1', features: [] });
+    expect(deleteFeatures(p, [allLines(p)[0]!.feature.id]).layers.at(-1)!.source).toBe('New group 1');
+    expect(addSource(addSource(EMPTY_PROJECT)).sources).toEqual(['New group 1', 'New group 2']);
+  });
+
+  it('puts a new layer after its file\'s last layer, and deletes a file with its layers', () => {
+    const p = twoFiles();
+    const added = addLayer(p, p.sources[0]!);
+    expect(added.layers.map((l) => l.source)).toEqual([p.sources[0], p.sources[0], p.sources[1]]);
+    const gone = deleteSource(added, p.sources[0]!);
+    expect(gone.sources).toEqual([p.sources[1]]);
+    expect(gone.layers).toHaveLength(1);
+  });
+
+  it('renames a file with its layers, refusing an empty or taken name', () => {
+    const p = twoFiles();
+    const renamed = renameSource(p, p.sources[0]!, '  Rides  ');
+    expect(renamed.sources[0]).toBe('Rides');
+    expect(renamed.layers[0]!.source).toBe('Rides');
+    expect(renameSource(p, p.sources[0]!, ' ')).toBe(p);
+    expect(renameSource(p, p.sources[0]!, p.sources[1]!)).toBe(p);
+  });
+});

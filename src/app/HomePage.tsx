@@ -17,7 +17,7 @@ const FORMATS: FormatSupport[] = [
   {
     name: 'KML',
     access: 'Read only',
-    detail: 'Google Earth routes and timed tracks, read for viewing and conversion to GPX, FIT or TCX. Not written.',
+    detail: 'Google Earth routes and timed tracks, read for viewing and conversion to GPX, FIT or TCX. Saved as KML only from KML layers.',
   },
 ];
 
@@ -56,6 +56,12 @@ const TOOLS = [
     label: 'Map video',
     detail:
       'Turn an activity into a short video of the route drawing itself over a map, made on your device for sharing.',
+  },
+  {
+    to: ROUTES.kmlLayers,
+    label: 'KML layers',
+    detail:
+      'Open several KML files, merge and regroup their layers, split tracks where they share a road, join pieces into a new track, and save one KML.',
   },
 ] as const;
 
