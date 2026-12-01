@@ -364,7 +364,7 @@ describe('the profile’s climbs (AV-1036)', () => {
   });
 
   it('writes the text in the reader’s units and keeps it inside the box', () => {
-    expect(texts(draw(profile(true), 2, 'imperial'))).toEqual(['0.2 mi · 131 ft to the top']);
+    expect(texts(draw(profile(true), 2, 'imperial'))).toEqual(['0.25 mi · 131 ft to the top']);
     // The stub measures 6 px a character: 23 characters here, 138 px, in a box from 100 to 600 px.
     for (const seconds of [2, 4, 6]) {
       const text = draw(profile(true), seconds).ops('fillText')[0]!;

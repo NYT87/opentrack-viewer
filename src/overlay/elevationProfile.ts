@@ -1,6 +1,6 @@
 import type { Activity } from '../domain/activity';
 import type { Climb } from '../domain/climbs';
-import { formatElevation, type UnitSystem } from '../domain/units';
+import { formatDistance, formatElevation, type UnitSystem } from '../domain/units';
 import { MAX_SERIES_COLUMNS, projectSeries, type ProjectedSeries, type SeriesPoint } from './series';
 
 /**
@@ -45,16 +45,7 @@ export function climbShading(profile: ProjectedProfile, climbs: Climb[]): Series
   return shapes;
 }
 
-/** AV-1036. A distance for the profile's text: "1.2 km" or "850 m", "0.7 mi" or "400 ft". */
-function climbDistanceText(meters: number, units: UnitSystem): string {
-  if (units === 'imperial') {
-    const miles = meters / 1609.344;
-    return miles < 0.1 ? `${Math.round(meters / 0.3048)} ft` : `${miles.toFixed(1)} mi`;
-  }
-  return Math.round(meters) < 950 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`;
-}
-
-/** AV-1036. What the profile writes beside the cursor on a climb: "1.2 km · 85 m to the top". */
+/** AV-1036. What the profile writes beside the cursor on a climb: "1.20 km · 85 m to the top". */
 export function climbToTopText(distanceLeftMeters: number, heightLeftMeters: number, units: UnitSystem): string {
-  return `${climbDistanceText(distanceLeftMeters, units)} · ${formatElevation(heightLeftMeters, units)} to the top`;
+  return `${formatDistance(distanceLeftMeters, units)} · ${formatElevation(heightLeftMeters, units)} to the top`;
 }

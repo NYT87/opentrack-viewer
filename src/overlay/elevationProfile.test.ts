@@ -255,12 +255,14 @@ describe('the climbs on the profile (AV-1036)', () => {
   });
 
   it('writes the distance and the height left in the reader’s units, at the top too', () => {
-    expect(climbToTopText(1200, 85, 'metric')).toBe('1.2 km · 85 m to the top');
+    expect(climbToTopText(1200, 85, 'metric')).toBe('1.20 km · 85 m to the top');
     expect(climbToTopText(850, 85, 'metric')).toBe('850 m · 85 m to the top');
     expect(climbToTopText(0, 0, 'metric')).toBe('0 m · 0 m to the top');
-    expect(climbToTopText(1200, 85, 'imperial')).toBe('0.7 mi · 279 ft to the top');
+    expect(climbToTopText(1200, 85, 'imperial')).toBe('0.75 mi · 279 ft to the top');
     expect(climbToTopText(100, 10, 'imperial')).toBe('328 ft · 33 ft to the top');
     // 999.6 m is never written "1000 m".
-    expect(climbToTopText(999.6, 1, 'metric')).toBe('1.0 km · 1 m to the top');
+    expect(climbToTopText(999.6, 1, 'metric')).toBe('1.00 km · 1 m to the top');
+    // Counting down past 950 m reads on in metres, with no jump back to "0.9 km".
+    expect([951, 950, 949].map((m) => climbToTopText(m, 1, 'metric'))).toEqual(['951 m · 1 m to the top', '950 m · 1 m to the top', '949 m · 1 m to the top']);
   });
 });
