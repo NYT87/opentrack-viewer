@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act } from '@testing-library/react';
+import { useColumnMappingStore } from '../state/columnMappingStore';
+import { suggestColumns } from './csv/fields';
 import { parseActivityFile } from './index';
-import { binaryFixtureFile, fixtureFile, readBinaryFixture } from '../test/helpers/fixtures';
+import { binaryFixtureFile, fixtureFile, readBinaryFixture, readFixture as readFixtureText } from '../test/helpers/fixtures';
 
 describe('parseActivityFile (AV-304 pipeline)', () => {
   it('detects, parses and validates a GPX file end to end', async () => {
@@ -172,5 +175,60 @@ describe('KML intake (AV-761)', () => {
     }
 
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('data logs through the pipeline (AV-1302)', () => {
+  afterEach(() => act(() => useColumnMappingStore.getState().cancel()));
+
+  /** Answers the mapping step as the dialog would: the pre-mapped columns. */
+  const answerWithSuggestions = async () => {
+    await vi.waitFor(() => expect(useColumnMappingStore.getState().pending).toBeDefined());
+    const request = useColumnMappingStore.getState().pending!;
+    const header = request.headText.split('\n')[0]!.split(request.delimiter);
+    useColumnMappingStore.getState().submit({ delimiter: request.delimiter, decimal: request.decimal, sport: 'motorsport', columns: suggestColumns(header) });
+  };
+
+  it('opens a CSV after the mapping step, reporting progress', async () => {
+    const progress: number[] = [];
+    const read = parseActivityFile(fixtureFile('motorsport-log.csv', 'text/csv'), { onProgress: (f) => progress.push(f) });
+    await answerWithSuggestions();
+    const { activity, detection } = await read;
+    expect(detection).toEqual({ format: 'csv', via: 'content' });
+    expect(activity.points).toHaveLength(61);
+    expect(progress.at(-1)).toBe(1);
+  });
+
+  it('ends the parse with "Column mapping cancelled" when the reader cancels', async () => {
+    const read = parseActivityFile(fixtureFile('motorsport-log.csv', 'text/csv'));
+    await vi.waitFor(() => expect(useColumnMappingStore.getState().pending).toBeDefined());
+    useColumnMappingStore.getState().cancel();
+    await expect(read).rejects.toMatchObject({ code: 'mapping_cancelled', message: 'Column mapping cancelled.' });
+  });
+
+  it('is stopped by its signal, while the mapping is asked and while it is read', async () => {
+    const controller = new AbortController();
+    const asking = parseActivityFile(fixtureFile('motorsport-log.csv', 'text/csv'), { signal: controller.signal });
+    await vi.waitFor(() => expect(useColumnMappingStore.getState().pending).toBeDefined());
+    controller.abort();
+    await expect(asking).rejects.toMatchObject({ code: 'extraction_cancelled' });
+    expect(useColumnMappingStore.getState().pending).toBeUndefined();
+  });
+
+  it('opens a VBO and an NMEA file with no mapping step', async () => {
+    expect((await parseActivityFile(fixtureFile('motorsport-log.vbo', 'text/plain'))).activity.source.format).toBe('vbo');
+    expect((await parseActivityFile(fixtureFile('motorsport-log.nmea', 'text/plain'))).activity.source.format).toBe('nmea');
+  });
+
+  it('names a log it cannot read as a log error', async () => {
+    await expect(parseActivityFile(new File(['[header]\ntime\n[data]\n'], 'x.vbo'))).rejects.toMatchObject({ code: 'invalid_log' });
+  });
+
+  it('lets a data log be larger than other files, up to 128 MiB (review)', async () => {
+    const sized = (file: File, size: number) => Object.defineProperty(file, 'size', { value: size });
+    const vbo = readFixtureText('motorsport-log.vbo');
+    await expect(parseActivityFile(sized(new File([vbo], 'big.vbo'), 100 * 1024 * 1024))).resolves.toBeDefined();
+    await expect(parseActivityFile(sized(new File([vbo], 'huge.vbo'), 200 * 1024 * 1024))).rejects.toMatchObject({ code: 'import_limit_exceeded' });
+    await expect(parseActivityFile(sized(fixtureFile('simple-route.gpx'), 40 * 1024 * 1024))).rejects.toMatchObject({ code: 'import_limit_exceeded' });
   });
 });

@@ -3,7 +3,7 @@ import type { Activity, ChartXAxisMode } from '../domain/activity';
 import { domainFromPointRange, pointRangeFromDomain } from '../domain/range';
 import { useInteractionStore } from '../state/interactionStore';
 import { sliceActivity } from '../domain/activitySlice';
-import { getVisibleCharts, type ActivityChartKind } from '../domain/charts';
+import { DERIVED_G_NOTE, DERIVED_SUFFIX, getVisibleCharts, type ActivityChartKind } from '../domain/charts';
 import {
   buildSensorSeries,
   buildSeries,
@@ -134,7 +134,8 @@ export function ChartPanel({
       .map((chart) => ({
         key: chart.kind,
         series: focusSeries(buildSeries(activity, chart.kind as ChartSeriesKey, resolved)),
-        note: CHART_NOTES[chart.kind],
+        // AV-1301. A derived G says where it comes from.
+        note: chart.label.endsWith(DERIVED_SUFFIX) ? DERIVED_G_NOTE : CHART_NOTES[chart.kind],
       }));
 
     /*

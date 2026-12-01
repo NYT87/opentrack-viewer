@@ -65,6 +65,9 @@ const overlayFiles = [
   join(SRC, 'components/RouteOverlayLink.tsx'),
 ];
 
+/** AV-1302 (TD-110). The log parsers, the worker and the mapping step: files read, sent nowhere, kept nowhere but the mapping memory. */
+const logFiles = [...sourceFiles(join(SRC, 'parsers/logs')), ...sourceFiles(join(SRC, 'parsers/csv')), ...sourceFiles(join(SRC, 'parsers/vbo')), ...sourceFiles(join(SRC, 'parsers/nmea')), join(SRC, 'components/ColumnMappingDialog.tsx'), join(SRC, 'state/columnMappingStore.ts')];
+
 describe('the overlay code can send nothing anywhere and keeps nothing (AV-1008)', () => {
   it('covers the files that handle the video, the telemetry and the frames', () => {
     const names = overlayFiles.map((file) => relative(SRC, file));
@@ -98,6 +101,11 @@ describe('the overlay code can send nothing anywhere and keeps nothing (AV-1008)
     expect(violationsIn(readFileSync(file as string, 'utf8')).filter((violation) => !allowed.includes(violation))).toEqual([]);
   });
 
+  it.each(logFiles.map((file) => [relative(SRC, file), file]))('log code %s sends nothing and stores nothing', (name, file) => {
+    const allowed = name === 'parsers/csv/mappingMemory.ts' ? ['localStorage'] : [];
+    expect(violationsIn(readFileSync(file as string, 'utf8')).filter((violation) => !allowed.includes(violation))).toEqual([]);
+  });
+
   it('gives the one image element only the blob URL of the reader’s own SVG, which is revoked (AV-1030)', () => {
     const code = readFileSync(join(SRC, 'overlay/images.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
     expect(code.match(/new Image\(/g)).toHaveLength(1);
@@ -121,6 +129,15 @@ describe('the overlay code can send nothing anywhere and keeps nothing (AV-1008)
     expect([...store.matchAll(/indexedDB\.open\(([^)]*)\)/g)].map((match) => match[1])).toEqual(['DB_NAME, 1']);
     expect(store).toMatch(/const DB_NAME = 'opentrack-fonts'/);
     expect(violationsIn(store).filter((violation) => violation !== 'indexedDB')).toEqual([]);
+  });
+
+  it('lets only two files keep anything in local storage: the display preferences and the column mappings (AV-1302, TD-110)', () => {
+    const users = sourceFiles(SRC).map((file) => relative(SRC, file)).filter((name) => violationsIn(readFileSync(join(SRC, name), 'utf8')).includes('localStorage'));
+    expect(users.sort()).toEqual(['domain/preferences.ts', 'parsers/csv/mappingMemory.ts']);
+    // The mapping memory touches one key, and writes only the mapping it is handed (its test reads the stored JSON).
+    const memory = readFileSync(join(SRC, 'parsers/csv/mappingMemory.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    expect(memory.match(/localStorage\??\.(\w+)/g)?.sort()).toEqual(['localStorage?.getItem', 'localStorage?.setItem']);
+    expect(violationsIn(memory).filter((violation) => violation !== 'localStorage')).toEqual([]);
   });
 
   describe('the guard itself catches what it is for', () => {

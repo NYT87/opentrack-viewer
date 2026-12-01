@@ -1,4 +1,37 @@
-import type { ActivityPoint } from '../domain/activity';
+import type { Activity, ActivityPoint, ActivityWarning } from '../domain/activity';
+
+/**
+ * AV-1301 (TD-109). The motorsport channels the activity records, named for a message. None of GPX, TCX
+ * or FIT holds them as standard fields, so each export drops them and says which.
+ */
+export function motorsportChannelsOf(activity: Activity): string[] {
+  const { streams } = activity;
+  return [
+    streams.hasEngineRpm && 'engine RPM',
+    streams.hasGear && 'gear',
+    streams.hasThrottle && 'throttle',
+    streams.hasBrakePressure && 'brake pressure',
+    streams.hasBrakeSwitch && 'brake switch',
+    streams.hasSteering && 'steering angle',
+    streams.hasLateralG && 'lateral G',
+    streams.hasLongitudinalG && 'longitudinal G',
+  ].filter((name): name is string => typeof name === 'string');
+}
+
+/** The warning for what an export drops of them, or none when the activity records none. */
+export function motorsportChannelsWarning(activity: Activity, format: 'GPX' | 'TCX' | 'FIT'): ActivityWarning[] {
+  const names = motorsportChannelsOf(activity);
+  if (names.length === 0) return [];
+  return [
+    {
+      code: 'export_motorsport_channels_dropped',
+      message:
+        `${format} has no standard field for ${names.join(', ')}, so ${names.length === 1 ? 'it is' : 'they are'} not written. ` +
+        'The track, the times and the speed are unchanged.',
+      severity: 'info',
+    },
+  ];
+}
 
 /**
  * XML text escaping. Applied to every value that reaches the document, without

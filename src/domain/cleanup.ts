@@ -1,7 +1,7 @@
 import {
-  MAX_PLAUSIBLE_CYCLING_SPEED_MPS,
   computeStreams,
   speedCeilingMps,
+  speedLimitMps,
   toValidCoordinate,
   type Activity,
   type ActivityCleanup,
@@ -407,7 +407,7 @@ function smoothPoints(activity: Activity, points: ActivityPoint[], method: Smoot
   const distance = computeDistance(routed).cumulativeMeters;
   const grades = deriveGrade(routed, distance);
   const out = routed.slice();
-  smoothField(out, speeds, 'speedMetersPerSecond', method, strength, pause, (value) => Math.min(MAX_PLAUSIBLE_CYCLING_SPEED_MPS, Math.max(0, value)));
+  smoothField(out, speeds, 'speedMetersPerSecond', method, strength, pause, (value) => Math.min(speedLimitMps(activity.metadata.sport), Math.max(0, value)));
   smoothField(out, grades, 'gradePercent', method, strength, pause, (value) => value);
   return out;
 }

@@ -1947,3 +1947,42 @@ Acceptance criteria:
 - An activity without elevation leaves the element empty and says why in the editor.
 - A layout using it opens in an earlier version with that element left out and a warning, as any element it does not know is.
 - Tests cover the profile's shape and cursor, the trim, a layout round trip, and a golden render.
+
+### Epic E13: Motorsport Telemetry
+
+Milestone M11 (GitHub #27). Race-car and track-day logs, engine and driver channels, lap timing and motorsport gauges, all on the device.
+
+#### AV-1301: Motorsport Sport and Channels in the Activity Model
+
+Dependencies: AV-101, AV-501, TD-002
+
+GitHub issue #28. The activity model has no motorsport, and no RPM, gear, throttle, brake, steering or G-force.
+
+Acceptance criteria:
+- **Sport.** `motorsport` in `ActivitySport`, read from a file that states it (FIT's motor-racing and driving sports), shown wherever a sport is, and settable by hand: the viewer's activity summary offers the sport as a choice that changes the open activity for the session (never the file), and every page that reads the sport follows it.
+- **Channels** on `ActivityPoint`, format-independent (TD-002): engine RPM; gear (integer, 0 neutral, -1 reverse); throttle (0–100 %); brake pressure (bar) or brake on/off (a separate field); steering angle (degrees, signed, positive to the right); lateral and longitudinal G (g, signed: positive to the right and forwards). Each has its `has…` flag in `ActivityStreams`, set as the others are.
+- **Derived G.** Where no G is recorded, lateral G is derived from speed and the change of heading (v·ω/g) and longitudinal G from the change of speed (dv/dt/g), both smoothed over a stated window and held to ±5 g; recorded G always wins. Derived values are marked derived wherever they are shown (charts, figures, readouts), so they are never taken for measured.
+- **Formatting** in both unit systems: RPM; gear as R, N, 1, 2…; % for throttle; bar or psi for brake pressure, On/Off for the switch; degrees with L/R for steering; g with one decimal and a sign. Used by the charts, the readouts and the overlay's figures.
+- **Charts.** The viewer charts each recorded channel, and derived G with its label, as it charts heart rate or power, and offers each disabled with the reason when absent.
+- **Overlay.** Each channel is an overlay metric with availability (offered disabled with the reason when absent), so #31 can build on them; plain figures for each are in the canvas's Add list.
+- **Exports.** GPX, TCX and FIT keep what they can hold and the export's preservation check names what each drops (none of the three holds these channels as standard fields).
+- No importer here (AV-1302); fixtures build activities directly.
+- Tests: formatting in both unit systems; availability; derived G against a synthetic circle at constant speed (lateral = v²/r) and a straight-line brake (longitudinal), within tolerance; recorded G winning; the derived label; charts of the new channels; the sport chosen by hand; the export preservation messages.
+
+#### AV-1302: Import Motorsport Data Logs: CSV/TSV With Column Mapping, Racelogic VBO and NMEA 0183
+
+Dependencies: AV-1301, AV-104, AV-907
+
+GitHub issue #29 (its first three parts; the app and logger exports wait for sample files, see below). CSV is recognised by extension and not read; VBO and NMEA are not recognised.
+
+Acceptance criteria:
+- **Detection** by content first, then extension (`detectFormat`): VBO by its `[header]`/`[data]` sections, NMEA by `$GP…`/`$GN…` sentences with valid checksums, CSV/TSV by a header row and a consistent delimiter. A file that is none of them says what it looks like.
+- **CSV/TSV with column mapping.** Opening one shows a mapping step before the activity loads: each column to time (absolute date-time, or seconds from the start), latitude, longitude, speed, elevation, distance, heart rate, or any #28 channel, or *ignore*, with the unit where there is a choice (km/h, mph, m/s; bar, psi; g, m/s²; %; degrees), the delimiter and decimal separator detected and changeable, a preview of the first rows as read, and a sport (motorsport preselected when an engine or driver channel is mapped). Common headers are pre-mapped by name. The mapping is remembered on this device (local storage) for the same header row, keyed by the header names only, never by any value, and offered again; it can be forgotten. The privacy page says so.
+- **Racelogic VBO**, from Racelogic's published description of the format: the header, the channel units and column names, the data rows, UTC time of day and the file's date where stated, positions in minutes (longitude west-positive, converted), speed in km/h, and any of the #28 channels it names.
+- **NMEA 0183**: RMC and GGA (date and time, position, speed over ground, altitude, fix quality), joined by time; sentences with a bad checksum or no fix are dropped and counted.
+- **Time.** Absolute where the log states it, otherwise relative to its start, so the overlay syncs it as a video with no clock (TD-059).
+- **Bad values.** Units converted on import; implausible values dropped and counted in a warning (positions out of range, speed over 140 m/s, RPM below 0 or over 25,000, throttle outside 0–100, G beyond ±10, gear outside -1–12).
+- **Size.** Logs are read in a worker with progress and *Stop*, as the GoPro read is; a 100 Hz log of two hours reads without blocking the page.
+- **Not here, said in the TD and the issue:** RaceChrono, TrackAddict, Harry's LapTimer, AiM, MoTeC and RaceCapture exports need a real sample each, kept as a fixture with its owner's permission; until then they open through the CSV mapping. Proprietary binary formats (MoTeC `.ld`, AiM `.xrk`) are refused with how to export CSV from that software.
+- Nothing leaves the device.
+- Tests: each format from fixtures (synthetic files written for these tests); detection by content and extension; the mapping step, its pre-mapping and its memory per header layout (and that no value is stored); unit conversions; missing and bad values with their counts; a large log in the worker with progress and stop.

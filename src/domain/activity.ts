@@ -14,6 +14,9 @@ export type ActivitySourceFormat =
   | 'kml'
   | 'geojson'
   | 'csv'
+  /** AV-1302 (TD-110). A Racelogic VBO file and an NMEA 0183 log. */
+  | 'vbo'
+  | 'nmea'
   /** An MP4/MOV that carries GoPro GPMF telemetry (`AV-902`). */
   | 'gopro'
   /** An MP4/MOV with no telemetry this app can use — a video, and only that. */
@@ -28,8 +31,24 @@ export type ActivitySport =
   | 'swimming'
   | 'skiing'
   | 'rowing'
+  /** AV-1301 (TD-109). Racing and driving on a track or road, by car or motorcycle. */
+  | 'motorsport'
   | 'other'
   | 'unknown';
+
+/** AV-1301 (TD-109). How each sport is named where a reader chooses one; `unknown` is a file that did not say. */
+export const ACTIVITY_SPORT_LABELS: Record<ActivitySport, string> = {
+  running: 'Running',
+  cycling: 'Cycling',
+  hiking: 'Hiking',
+  walking: 'Walking',
+  swimming: 'Swimming',
+  skiing: 'Skiing',
+  rowing: 'Rowing',
+  motorsport: 'Motorsport',
+  other: 'Other',
+  unknown: 'Not stated',
+};
 
 export interface ActivitySource {
   format: ActivitySourceFormat;
@@ -118,6 +137,20 @@ export interface ActivityPoint {
   temperatureCelsius?: number;
   speedMetersPerSecond?: number;
   gradePercent?: number;
+  /**
+   * AV-1301 (TD-109). What a motorsport logger records, as fields of the activity (TD-002), in the
+   * units named. Gear is an integer, 0 neutral and -1 reverse. Steering and the two G values are
+   * signed, positive to the right (and, for longitudinal G, forwards).
+   */
+  engineRpm?: number;
+  gear?: number;
+  throttlePercent?: number;
+  /** Brake line pressure in bar; `brakeOn` is the pedal switch, a separate reading. */
+  brakeBar?: number;
+  brakeOn?: boolean;
+  steeringDegrees?: number;
+  lateralG?: number;
+  longitudinalG?: number;
   accuracyMeters?: number;
   /**
    * Which recorded segment this point belongs to. GPX files split a track into
@@ -163,6 +196,15 @@ export interface ActivityStreams {
   hasSpeed: boolean;
   hasPower: boolean;
   hasTemperature: boolean;
+  /** AV-1301 (TD-109). Each motorsport channel, set as the others are. */
+  hasEngineRpm: boolean;
+  hasGear: boolean;
+  hasThrottle: boolean;
+  hasBrakePressure: boolean;
+  hasBrakeSwitch: boolean;
+  hasSteering: boolean;
+  hasLateralG: boolean;
+  hasLongitudinalG: boolean;
 }
 
 /**
@@ -301,11 +343,23 @@ export interface Activity {
  * this viewer plots. Generous enough for a fast descent (AV-513).
  */
 export const MAX_PLAUSIBLE_CYCLING_SPEED_MPS = 35;
+/** AV-1301 (TD-109). A racing car or motorcycle is faster than any rider: 140 m/s is 504 km/h. */
+export const MAX_PLAUSIBLE_MOTORSPORT_SPEED_MPS = 140;
 
 /** Running ceiling in metres per second; cycling's is `MAX_PLAUSIBLE_CYCLING_SPEED_MPS`, which every other sport uses. */
 export const MAX_PLAUSIBLE_RUNNING_SPEED_MPS = 12;
 
+/**
+ * AV-1301. The ceiling readers keep recorded speeds under is the motorsport one, because a file's sport is
+ * not always known when it is read; the consumers (`deriveSpeed`, the clean-up, derived G) apply this one,
+ * for the sport the activity has now.
+ */
+export function speedLimitMps(sport: ActivitySport | undefined): number {
+  return sport === 'motorsport' ? MAX_PLAUSIBLE_MOTORSPORT_SPEED_MPS : MAX_PLAUSIBLE_CYCLING_SPEED_MPS;
+}
+
 export function speedCeilingMps(sport: ActivitySport | undefined): number {
+  if (sport === 'motorsport') return MAX_PLAUSIBLE_MOTORSPORT_SPEED_MPS;
   return sport === 'running' ? MAX_PLAUSIBLE_RUNNING_SPEED_MPS : MAX_PLAUSIBLE_CYCLING_SPEED_MPS;
 }
 
@@ -318,13 +372,11 @@ export function speedCeilingMps(sport: ActivitySport | undefined): number {
  * Recorded speed is checked against the *cycling* ceiling wherever it appears,
  * because a file's sport is not always known at the point the value is read.
  */
-export function isPlausibleSpeed(value: number | undefined): value is number {
-  return (
-    typeof value === 'number' &&
-    Number.isFinite(value) &&
-    value >= 0 &&
-    value <= MAX_PLAUSIBLE_CYCLING_SPEED_MPS
-  );
+export function isPlausibleSpeed(
+  value: number | undefined,
+  ceiling: number = MAX_PLAUSIBLE_CYCLING_SPEED_MPS,
+): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= ceiling;
 }
 
 /** A WGS84 position this app is willing to treat as a place. */
@@ -363,6 +415,14 @@ export function toValidCoordinate(lat: unknown, lon: unknown): Coordinate | unde
 }
 
 /** True when the point carries a finite, in-range WGS84 coordinate pair. */
+/**
+ * AV-1302 (TD-110). Whether the activity's times count from its own start rather than a stated date:
+ * a log with no date is read as if it began at the epoch. Its clock means nothing on the wall, so it
+ * is never lined up against a video's clock nor written as a time of day.
+ */
+export const hasRelativeTime = (activity: Pick<Activity, 'warnings'>): boolean =>
+  activity.warnings.some((warning) => warning.code === 'log_time_relative');
+
 export function hasValidLocation(
   point: ActivityPoint,
 ): point is ActivityPoint & { lat: number; lon: number } {
@@ -382,6 +442,14 @@ export function computeStreams(points: ActivityPoint[]): ActivityStreams {
     hasSpeed: false,
     hasPower: false,
     hasTemperature: false,
+    hasEngineRpm: false,
+    hasGear: false,
+    hasThrottle: false,
+    hasBrakePressure: false,
+    hasBrakeSwitch: false,
+    hasSteering: false,
+    hasLateralG: false,
+    hasLongitudinalG: false,
   };
 
   for (const point of points) {
@@ -392,9 +460,17 @@ export function computeStreams(points: ActivityPoint[]): ActivityStreams {
     if (Number.isFinite(point.heartRateBpm)) streams.hasHeartRate = true;
     if (Number.isFinite(point.runningCadenceSpm)) streams.hasRunningCadence = true;
     if (Number.isFinite(point.cyclingCadenceRpm)) streams.hasCyclingCadence = true;
-    if (isPlausibleSpeed(point.speedMetersPerSecond)) streams.hasSpeed = true;
+    if (isPlausibleSpeed(point.speedMetersPerSecond, MAX_PLAUSIBLE_MOTORSPORT_SPEED_MPS)) streams.hasSpeed = true;
     if (Number.isFinite(point.powerWatts)) streams.hasPower = true;
     if (Number.isFinite(point.temperatureCelsius)) streams.hasTemperature = true;
+    if (Number.isFinite(point.engineRpm)) streams.hasEngineRpm = true;
+    if (Number.isFinite(point.gear)) streams.hasGear = true;
+    if (Number.isFinite(point.throttlePercent)) streams.hasThrottle = true;
+    if (Number.isFinite(point.brakeBar)) streams.hasBrakePressure = true;
+    if (typeof point.brakeOn === 'boolean') streams.hasBrakeSwitch = true;
+    if (Number.isFinite(point.steeringDegrees)) streams.hasSteering = true;
+    if (Number.isFinite(point.lateralG)) streams.hasLateralG = true;
+    if (Number.isFinite(point.longitudinalG)) streams.hasLongitudinalG = true;
   }
 
   return streams;

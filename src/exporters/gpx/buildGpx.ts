@@ -1,12 +1,13 @@
 import {
   hasValidLocation,
   isPlausibleSpeed,
+  speedLimitMps,
   type Activity,
   type ActivityPoint,
   type ActivityWarning,
 } from '../../domain/activity';
 import { ActivityError } from '../../domain/errors';
-import { decimal, escapeXml, firstDistance, groupBySegment, isoTime } from '../shared';
+import { decimal, escapeXml, firstDistance, groupBySegment, isoTime, motorsportChannelsWarning } from '../shared';
 
 /** Written into the `creator` attribute when the source file named no one. */
 export const EXPORT_CREATOR = 'OpenTrack Viewer';
@@ -98,9 +99,11 @@ export function buildGpx(activity: Activity): { xml: string; warnings: ActivityW
   // section keeps its odometer readings, which start well above zero.
   const distanceOrigin = firstDistance(positioned);
   const offset = activity.metadata.utcOffsetMinutes;
+  // TD-109. A speed is written only under the activity's own sport's limit, as the charts read it.
+  const speedLimit = speedLimitMps(activity.metadata.sport);
   for (const segment of groupBySegment(positioned)) {
     lines.push('    <trkseg>');
-    for (const point of segment) lines.push(...trackPoint(point, distanceOrigin, offset));
+    for (const point of segment) lines.push(...trackPoint(point, distanceOrigin, offset, speedLimit));
     lines.push('    </trkseg>');
   }
 
@@ -114,6 +117,7 @@ function trackPoint(
   point: ActivityPoint & { lat: number; lon: number },
   distanceOrigin: number,
   offsetMinutes: number | undefined,
+  speedLimit: number,
 ): string[] {
   const lines = [`      <trkpt lat="${coordinate(point.lat)}" lon="${coordinate(point.lon)}">`];
 
@@ -138,7 +142,7 @@ function trackPoint(
   // Range-checked on the way out as well as in: a value the charts refuse to
   // plot is not one to hand to another application as fact.
   const speed = point.speedMetersPerSecond;
-  if (isPlausibleSpeed(speed)) {
+  if (isPlausibleSpeed(speed, speedLimit)) {
     tpx.push(`<gpxtpx:speed>${decimal(speed, 3)}</gpxtpx:speed>`);
   }
 
@@ -212,6 +216,8 @@ function collectLossWarnings(
       severity: 'info',
     });
   }
+
+  warnings.push(...motorsportChannelsWarning(activity, 'GPX'));
 
   if (activity.metadata.device?.serialNumber) {
     warnings.push({

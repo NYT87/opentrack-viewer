@@ -229,6 +229,32 @@ test('charts pace and cadence for a running activity (AV-505, AV-506)', async ({
   );
 });
 
+test('charts derived G once the sport is chosen by hand, and says it is derived (AV-1301)', async ({ page }) => {
+  await useRouteOnlyBasemap(page);
+  await loadFixture(page, 'motorsport-skidpan.gpx');
+
+  // The file names no sport, so there is no G to derive yet.
+  const sport = page.getByRole('combobox', { name: 'Sport' });
+  await expect(sport).toHaveValue('unknown');
+  await expect(sport).toHaveAccessibleDescription(/unchanged/);
+  await expect(page.getByRole('region', { name: /Lateral G/ })).toHaveCount(0);
+
+  await sport.focus();
+  await sport.selectOption({ label: 'Motorsport' });
+  // The same activity, not a new file: focus stays on the choice.
+  await expect(sport).toBeFocused();
+  const lateral = page.getByRole('region', { name: 'Lateral G (derived) chart' });
+  await expect(lateral).toBeVisible();
+  await expect(lateral).toContainText('Derived from GPS speed and heading');
+  await expect(page.getByRole('region', { name: 'Longitudinal G (derived) chart' })).toBeVisible();
+  // Twenty metres a second round eighty metres, to the right: about +0.5 g.
+  await expect(lateral).toContainText(/\+0\.5 g/);
+
+  // Set back, the derived charts go and the file was never touched.
+  await sport.selectOption({ label: 'Cycling' });
+  await expect(page.getByRole('region', { name: /Lateral G/ })).toHaveCount(0);
+});
+
 test('draws no run chart, and no message about one, for other activities (AV-507, AV-516)', async ({ page }) => {
   await useRouteOnlyBasemap(page);
   await loadFixture(page, 'route-with-elevation.gpx');
@@ -1302,9 +1328,15 @@ test('shows a useful error for a malformed GPX file', async ({ page }) => {
 });
 
 test('rejects an unsupported file before parsing', async ({ page }) => {
-  await loadFixture(page, 'not-gpx.txt');
+  await page.getByTestId('file-input').setInputFiles({ name: 'notes.docx', mimeType: 'application/octet-stream', buffer: Buffer.from('x') });
 
   await expect(page.getByRole('alert')).toContainText('not supported');
+});
+
+test('says what a text file that is no activity looks like (AV-1302)', async ({ page }) => {
+  await loadFixture(page, 'not-gpx.txt');
+
+  await expect(page.getByRole('alert')).toContainText('looks like text that is not a table, a VBO or NMEA log');
 });
 
 test('never uploads the activity file (privacy regression)', async ({ page }) => {
@@ -1942,4 +1974,90 @@ test('reads and selects along the charts by keyboard alone, from the title it la
   await page.getByRole('slider', { name: 'Elevation chart' }).focus();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Reset View' })).toHaveCount(0);
+});
+
+/** AV-1302 (TD-110). The mapping step's dialog, found by its name. */
+const mappingDialog = (page: Page) => page.getByRole('dialog', { name: 'Choose the columns' });
+
+test('opens a CSV through the column mapping dialog, and offers the remembered mapping the second time (AV-1302)', async ({ page }) => {
+  await useRouteOnlyBasemap(page);
+  await loadFixture(page, 'motorsport-log.csv');
+
+  const dialog = mappingDialog(page);
+  await expect(dialog).toBeVisible();
+  // Pre-mapped by name, with the sport preselected from the channels.
+  await expect(dialog.getByLabel(/What column 4, Speed \(km\/h\), holds/)).toHaveValue('speed');
+  await expect(dialog.getByLabel('Sport')).toHaveValue('motorsport');
+  await expect(dialog.getByRole('button', { name: 'Forget' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Open' }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Sport' })).toHaveValue('motorsport');
+  await expect(page.getByRole('region', { name: 'Engine RPM chart' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Lateral G/ })).toBeVisible();
+
+  // Only the choices were kept: not one value of the file, nor a column name.
+  const stored = await page.evaluate(() => localStorage.getItem('opentrack.csvMappings.v1'));
+  expect(stored).toBeTruthy();
+  expect(stored).not.toMatch(/Speed|4020|35\.0000/);
+
+  await loadFixture(page, 'motorsport-log.csv');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(/remembered choices/i)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Forget' }).click();
+  await expect(dialog.getByText('Forgotten.')).toBeVisible();
+  // Escape cancels the step and the file does not open.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('alert')).toContainText('Column mapping cancelled');
+  expect(await page.evaluate(() => localStorage.getItem('opentrack.csvMappings.v1'))).toBe('{}');
+});
+
+test('opens a Racelogic VBO and an NMEA log with no mapping step (AV-1302)', async ({ page }) => {
+  await useRouteOnlyBasemap(page);
+  await loadFixture(page, 'motorsport-log.vbo');
+  await expect(page.getByRole('combobox', { name: 'Sport' })).toHaveValue('motorsport');
+  await expect(page.getByRole('region', { name: 'Engine RPM chart' })).toBeVisible();
+  await expect(mappingDialog(page)).toHaveCount(0);
+
+  await loadFixture(page, 'motorsport-log.nmea');
+  await expect(page.getByRole('combobox', { name: 'Sport' })).toHaveValue('unknown');
+  await expect(page.getByRole('region', { name: 'Activity summary' })).toBeVisible();
+  await expect(page.getByText('1 parser warning')).toBeVisible();
+  await page.getByText('1 parser warning').click();
+  await expect(page.getByText('Sentences left out: 1 with a bad checksum, 1 with no fix.')).toBeVisible();
+});
+
+/** A CSV of `rows` rows of nine columns, written to the size a long log has. */
+function largeLog(rows: number): Buffer {
+  const lines = ['Time (s),Latitude,Longitude,Speed (km/h),a,b,c,d,e'];
+  for (let i = 0; i < rows; i += 1) {
+    lines.push(`${(i / 100).toFixed(2)},${(35 + i * 1e-7).toFixed(7)},139.0000000,${60 + (i % 40)},12345.678,12345.678,12345.678,12345.678,12345.678`);
+  }
+  return Buffer.from(lines.join('\n'));
+}
+
+test('stops a large log in the middle of its read, back to an empty viewer (AV-1302)', async ({ page }) => {
+  await useRouteOnlyBasemap(page);
+  // About 28 MB: 300,000 rows, under the 32 MiB file limit and over the point cap.
+  const file = largeLog(300_000);
+  expect(file.length).toBeLessThan(32 * 1024 * 1024);
+  await page.getByTestId('file-input').setInputFiles({ name: 'two-hours.csv', mimeType: 'text/csv', buffer: file });
+  await mappingDialog(page).getByRole('button', { name: 'Open' }).click();
+
+  const stop = page.getByRole('button', { name: 'Stop', exact: true });
+  await expect(page.getByRole('progressbar', { name: 'Reading progress' })).toBeVisible();
+  await stop.click();
+
+  await expect(page.getByTestId('file-input')).toBeAttached();
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Activity summary' })).toHaveCount(0);
+
+  // And the same file, left alone, opens, thinned to what the viewer keeps.
+  await page.getByTestId('file-input').setInputFiles({ name: 'two-hours.csv', mimeType: 'text/csv', buffer: file });
+  await mappingDialog(page).getByRole('button', { name: 'Open' }).click();
+  await expect(page.getByRole('region', { name: 'Activity summary' })).toBeVisible({ timeout: 60_000 });
+  await page.getByText(/parser note/).click();
+  await expect(page.getByText(/more than the 250,000 points the viewer keeps/)).toBeVisible();
 });

@@ -18,11 +18,14 @@ export type ActivityErrorCode =
   | 'extraction_cancelled'
   | 'large_file_slow_parse'
   | 'invalid_selected_range'
-  | 'file_read_failed';
+  | 'file_read_failed'
+  /** AV-1302 (TD-110). A CSV, VBO or NMEA log that cannot be read, and a column mapping the reader cancelled. */
+  | 'invalid_log'
+  | 'mapping_cancelled';
 
 const HINTS: Record<ActivityErrorCode, string> = {
   import_limit_exceeded: 'Split or simplify the file and try again.',
-  unsupported_format: 'Try a .gpx, .fit, .tcx or .kml file.',
+  unsupported_format: 'Try a .gpx, .fit, .tcx, .kml, .csv, .vbo or .nmea file.',
   invalid_gpx_xml: 'The file could not be read as GPX XML. It may be truncated or corrupted.',
   no_route_points: 'The file parsed, but contained no track points to display.',
   no_location_stream: 'This activity has no GPS coordinates, so no route can be drawn.',
@@ -37,6 +40,8 @@ const HINTS: Record<ActivityErrorCode, string> = {
   large_file_slow_parse: 'This file is large and may take a moment to parse.',
   invalid_selected_range: 'Select a longer section of the activity.',
   file_read_failed: 'The file could not be read from your device. Try selecting it again.',
+  invalid_log: 'The log could not be read. Export it again, or open it as a CSV and map its columns.',
+  mapping_cancelled: 'Open the file again and choose its columns to continue.',
 };
 
 export class ActivityError extends Error {

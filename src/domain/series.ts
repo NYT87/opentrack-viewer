@@ -1,5 +1,6 @@
 import {
   isPlausibleSpeed,
+  speedLimitMps,
   MAX_PLAUSIBLE_CYCLING_SPEED_MPS,
   MAX_PLAUSIBLE_RUNNING_SPEED_MPS,
   type Activity,
@@ -7,8 +8,9 @@ import {
   type ActivityPoint,
   type ActivityPointRange,
   type ChartXAxisMode,
+  toValidCoordinate,
 } from './activity';
-import { computeDistance, computeTimeBounds } from './stats';
+import { computeDistance, computeTimeBounds, haversineMeters } from './stats';
 
 /** The axis a series is actually plotted against; see ChartXAxisMode. */
 export type SeriesXAxis = ChartXAxisMode | 'index';
@@ -21,7 +23,16 @@ export type ChartSeriesKey =
   | 'cyclingCadence'
   | 'heartRate'
   | 'power'
-  | 'temperature';
+  | 'temperature'
+  // AV-1301 (TD-109).
+  | 'engineRpm'
+  | 'gear'
+  | 'throttle'
+  | 'brakePressure'
+  | 'brakeSwitch'
+  | 'steering'
+  | 'lateralG'
+  | 'longitudinalG';
 
 /**
  * A sensor stream plotted as a series (`AV-905`). Namespaced so it can never
@@ -119,6 +130,25 @@ const DEFINITIONS: Record<ChartSeriesKey, SeriesDefinition> = {
     label: 'Temperature',
     unit: '°C',
     read: (p) => p.temperatureCelsius,
+  },
+  // AV-1301 (TD-109). Stored as recorded; the unit system changes only brake pressure (`chartFormat`).
+  engineRpm: { key: 'engineRpm', label: 'Engine RPM', unit: 'rpm', read: (p) => p.engineRpm },
+  gear: { key: 'gear', label: 'Gear', unit: '', read: (p) => p.gear },
+  throttle: { key: 'throttle', label: 'Throttle', unit: '%', read: (p) => p.throttlePercent },
+  brakePressure: { key: 'brakePressure', label: 'Brake pressure', unit: 'bar', read: (p) => p.brakeBar },
+  brakeSwitch: {
+    key: 'brakeSwitch',
+    label: 'Brake switch',
+    unit: '',
+    read: (p) => (typeof p.brakeOn === 'boolean' ? (p.brakeOn ? 1 : 0) : undefined),
+  },
+  steering: { key: 'steering', label: 'Steering', unit: '°', read: (p) => p.steeringDegrees },
+  lateralG: { key: 'lateralG', label: 'Lateral G', unit: 'g', derived: (a) => deriveGForces(a).lateral },
+  longitudinalG: {
+    key: 'longitudinalG',
+    label: 'Longitudinal G',
+    unit: 'g',
+    derived: (a) => deriveGForces(a).longitudinal,
   },
 };
 
@@ -239,10 +269,11 @@ function derivePace(activity: Activity): (number | undefined)[] {
 export function deriveSpeed(activity: Activity): (number | undefined)[] {
   const points = activity.points;
   const out: (number | undefined)[] = new Array(points.length).fill(undefined);
+  const ceiling = speedLimitMps(activity.metadata.sport);
 
   for (let i = 0; i < points.length; i += 1) {
     const recorded = points[i]!.speedMetersPerSecond;
-    if (isPlausibleSpeed(recorded)) out[i] = recorded;
+    if (isPlausibleSpeed(recorded, ceiling)) out[i] = recorded;
   }
 
   eachWindowSpan(
@@ -251,7 +282,7 @@ export function deriveSpeed(activity: Activity): (number | undefined)[] {
       if (seconds <= 0 || meters < 0) return;
       const speed = meters / seconds;
       // An interval that implies an impossible speed is a gap, not a data point.
-      if (!isPlausibleSpeed(speed)) return;
+      if (!isPlausibleSpeed(speed, ceiling)) return;
       out[index] = speed;
     },
     // The device already told us.
@@ -259,6 +290,207 @@ export function deriveSpeed(activity: Activity): (number | undefined)[] {
   );
 
   return out;
+}
+
+/** Standard gravity, the g the derived and recorded G values are measured in. */
+const STANDARD_GRAVITY = 9.80665;
+/** AV-1301 (TD-109). The centred window derived G is averaged over, in seconds (see `deriveGForces`). */
+export const G_WINDOW_SECONDS = 1;
+/** Derived G is held to this many g; a GPS jump is not a five-g corner. */
+export const G_LIMIT = 5;
+/** Two samples further apart than this are not neighbours: nothing is derived across them. */
+export const G_MAX_GAP_SECONDS = 2;
+/** A bearing is taken against the nearest earlier point at least this far back: nearer is fix jitter, not travel. */
+const MIN_HEADING_STEP_METERS = 0.5;
+/** How many points back a bearing looks for one that far (a 100 Hz log at walking pace needs a few dozen). */
+const MAX_HEADING_LOOKBACK = 200;
+/** Lateral G is not derived below this speed in m/s. */
+const MIN_LATERAL_SPEED = 1;
+
+export interface GForces {
+  lateral: (number | undefined)[];
+  longitudinal: (number | undefined)[];
+  /** Whether each series is derived from speed and heading (true) or recorded (false). */
+  derived: { lateral: boolean; longitudinal: boolean };
+}
+
+const gCache = new WeakMap<Activity, GForces>();
+
+const finiteNumber = (value: number | undefined): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+
+/** Initial great-circle bearing in degrees, any range (the caller unwraps differences). */
+function bearing(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const rad = Math.PI / 180;
+  const dLon = (b.lon - a.lon) * rad;
+  const y = Math.sin(dLon) * Math.cos(b.lat * rad);
+  const x =
+    Math.cos(a.lat * rad) * Math.sin(b.lat * rad) -
+    Math.sin(a.lat * rad) * Math.cos(b.lat * rad) * Math.cos(dLon);
+  return (Math.atan2(y, x) * 180) / Math.PI;
+}
+
+/** A difference of two angles in degrees, brought to (-180, 180] so 359 to 1 is +2, not -358. */
+function angleDifference(to: number, from: number): number {
+  let delta = (to - from) % 360;
+  if (delta > 180) delta -= 360;
+  else if (delta <= -180) delta += 360;
+  return delta;
+}
+
+/** A rate between two samples, stamped at the middle of the interval it spans. */
+interface GEvent {
+  t: number;
+  segment: number;
+  g: number;
+}
+
+/**
+ * Each point's value: the mean of the events within a window centred on it, in its own segment, held to
+ * +-`G_LIMIT`. The window is `G_WINDOW_SECONDS` (+-0.5 s) and is widened to the interval since the previous
+ * point, to at most +-1 s, so a 1 Hz log averages the steps either side instead of reading one raw step.
+ */
+function smoothEvents(events: GEvent[], seconds: (number | undefined)[], segments: number[]): (number | undefined)[] {
+  events.sort((a, b) => a.t - b.t);
+  let start = 0;
+  let lastAt = -Infinity;
+  return seconds.map((at, i) => {
+    if (at === undefined) return undefined;
+    // Time can go back across segments (trksegs out of order): look again from the first event.
+    if (at < lastAt) start = 0;
+    lastAt = at;
+    const before = i > 0 && segments[i - 1] === segments[i] ? seconds[i - 1] : undefined;
+    const interval = before === undefined ? 0 : at - before;
+    const half = Math.min(1, Math.max(G_WINDOW_SECONDS / 2, interval));
+    let sum = 0;
+    let count = 0;
+    while (start < events.length && events[start]!.t < at - half - 1) start += 1;
+    for (let k = start; k < events.length && events[k]!.t <= at + half; k += 1) {
+      const event = events[k]!;
+      if (event.segment !== segments[i] || event.t < at - half) continue;
+      sum += event.g;
+      count += 1;
+    }
+    return count === 0 ? undefined : Math.max(-G_LIMIT, Math.min(G_LIMIT, sum / count));
+  });
+}
+
+/**
+ * AV-1301 (TD-109). Lateral and longitudinal G in g, positive to the right and forwards.
+ *
+ * A channel the activity records (any point has it) is returned as recorded and flagged not derived.
+ * Otherwise, for a motorsport activity, lateral G is speed times the rate of change of heading over g
+ * (v·ω/g, a right turn a positive rate) and longitudinal G the rate of change of speed over g. Each rate
+ * is taken between two consecutive samples and stamped at the middle of the interval, so an uneven
+ * sampling divides by the time the change really took and a turn is placed where it happened. The heading
+ * is the bearing from the nearest earlier point at least 0.5 m back, its change taken the short way round
+ * (359 to 1 is +2). The speed is the recorded one where plausible, else the speed over that step. Rates are
+ * then averaged over a centred second (see `smoothEvents`) and held to +-5 g. Nothing is derived across a
+ * recording gap (a new segment) or between samples more than 2 s apart. Other sports derive none.
+ */
+export function deriveGForces(activity: Activity): GForces {
+  const cached = gCache.get(activity);
+  if (cached) return cached;
+
+  const points = activity.points;
+  const recordedLateral = points.some((point) => finiteNumber(point.lateralG));
+  const recordedLongitudinal = points.some((point) => finiteNumber(point.longitudinalG));
+  const result: GForces = {
+    lateral: points.map((point) => (finiteNumber(point.lateralG) ? point.lateralG : undefined)),
+    longitudinal: points.map((point) => (finiteNumber(point.longitudinalG) ? point.longitudinalG : undefined)),
+    derived: { lateral: !recordedLateral, longitudinal: !recordedLongitudinal },
+  };
+
+  // Derived only for motorsport: a ride's or a run's G is not asked for, and a sport set by hand turns it on.
+  if ((!recordedLateral || !recordedLongitudinal) && activity.metadata.sport === 'motorsport') {
+    const ceiling = speedLimitMps(activity.metadata.sport);
+    const seconds = points.map((point) =>
+      point.time instanceof Date && !Number.isNaN(point.time.getTime()) ? point.time.getTime() / 1000 : undefined,
+    );
+    const segments = points.map((point) => point.segmentIndex ?? 0);
+    const coordinates = points.map((point) => toValidCoordinate(point.lat, point.lon));
+    const neighbours = (i: number, j: number) => {
+      const a = seconds[j];
+      const b = seconds[i];
+      return a !== undefined && b !== undefined && segments[i] === segments[j] && b > a && b - a <= G_MAX_GAP_SECONDS;
+    };
+
+    // A row at the very position of the one before is a fix repeated (a 1 Hz position across faster rows): the
+    // travel it stands for is dated by the first row of its fix, not by the row.
+    const repeated = points.map((_, i) => {
+      const here = coordinates[i];
+      const before = i > 0 ? coordinates[i - 1] : undefined;
+      return !!here && !!before && here.lat === before.lat && here.lon === before.lon && segments[i] === segments[i - 1] && neighbours(i, i - 1);
+    });
+    const fixAt: (number | undefined)[] = [];
+    seconds.forEach((time, i) => fixAt.push(repeated[i] ? fixAt[i - 1] : time));
+
+    const speed: (number | undefined)[] = points.map((point) =>
+      isPlausibleSpeed(point.speedMetersPerSecond, ceiling) ? point.speedMetersPerSecond : undefined,
+    );
+    const heading: (number | undefined)[] = new Array(points.length).fill(undefined);
+    const headingAt: (number | undefined)[] = new Array(points.length).fill(undefined);
+    for (let i = 1; i < points.length; i += 1) {
+      const to = coordinates[i];
+      if (!to) continue;
+      for (let j = i - 1; j >= 0 && i - j <= MAX_HEADING_LOOKBACK && neighbours(i, j); j -= 1) {
+        const from = coordinates[j];
+        if (!from) continue;
+        const meters = haversineMeters(from.lat, from.lon, to.lat, to.lon);
+        if (meters < MIN_HEADING_STEP_METERS) continue;
+        heading[i] = bearing(from, to);
+        headingAt[i] = (fixAt[i]! + fixAt[j]!) / 2;
+        if (speed[i] === undefined) {
+          const step = meters / (fixAt[i]! - fixAt[j]!);
+          if (isPlausibleSpeed(step, ceiling)) speed[i] = step;
+        }
+        break;
+      }
+    }
+
+    const lateral: GEvent[] = [];
+    const longitudinal: GEvent[] = [];
+    let lastSpeed: number | undefined;
+    let lastHeading: number | undefined;
+    for (let i = 0; i < points.length; i += 1) {
+      const v = speed[i];
+      // A repeated fix's step speed says nothing new (it would dilute the averages with zeros).
+      const stale = repeated[i] && !isPlausibleSpeed(points[i]!.speedMetersPerSecond, ceiling);
+      if (!stale && v !== undefined && lastSpeed !== undefined && neighbours(i, lastSpeed)) {
+        const dt = seconds[i]! - seconds[lastSpeed]!;
+        longitudinal.push({
+          t: (seconds[i]! + seconds[lastSpeed]!) / 2,
+          segment: segments[i]!,
+          g: (v - speed[lastSpeed]!) / dt / STANDARD_GRAVITY,
+        });
+      }
+      if (!stale && v !== undefined) lastSpeed = i;
+
+      const h = heading[i];
+      // A row at the very position of the one before is a fix repeated (a 1 Hz position across faster rows), not a new reading of the heading.
+      if (h !== undefined && repeated[i]) continue;
+      if (h !== undefined && lastHeading !== undefined && segments[i] === segments[lastHeading]) {
+        const span = headingAt[i]! - headingAt[lastHeading]!;
+        const vBefore = speed[lastHeading];
+        // Under 1 m/s a bearing is position noise, and v·ω would turn it into a corner.
+        if (span > 0 && span <= G_MAX_GAP_SECONDS && v !== undefined && vBefore !== undefined && v + vBefore >= 2 * MIN_LATERAL_SPEED) {
+          const rate = (angleDifference(h, heading[lastHeading]!) * Math.PI) / 180 / span;
+          lateral.push({
+            t: (headingAt[i]! + headingAt[lastHeading]!) / 2,
+            segment: segments[i]!,
+            g: (((v + vBefore) / 2) * rate) / STANDARD_GRAVITY,
+          });
+        }
+      }
+      if (h !== undefined) lastHeading = i;
+    }
+
+    if (!recordedLateral) result.lateral = smoothEvents(lateral, seconds, segments);
+    if (!recordedLongitudinal) result.longitudinal = smoothEvents(longitudinal, seconds, segments);
+  }
+
+  gCache.set(activity, result);
+  return result;
 }
 
 const NO_DISTANCE = 'This activity has no distance or GPS data.';
@@ -342,6 +574,9 @@ export function buildSeries(
 ): ChartSeries {
   const definition = DEFINITIONS[key];
   const resolved = toResolved(axisOrResolved);
+  // AV-1301. A G the activity did not record is derived, and says so wherever it is shown.
+  const derivedG =
+    (key === 'lateralG' || key === 'longitudinalG') && deriveGForces(activity).derived[key === 'lateralG' ? 'lateral' : 'longitudinal'];
   const derived = definition.derived?.(activity);
   const values = activity.points.map((point, index) =>
     derived ? derived[index] : definition.read?.(point),
@@ -350,7 +585,7 @@ export function buildSeries(
   return assembleSeries(
     {
       key: definition.key,
-      label: definition.label,
+      label: derivedG ? `${definition.label} (derived)` : definition.label,
       unit: definition.unit,
       ...(definition.invertY ? { invertY: true } : {}),
     },

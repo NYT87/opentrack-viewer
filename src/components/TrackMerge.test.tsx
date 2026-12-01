@@ -229,10 +229,10 @@ describe('merging recorded tracks from Route Builder (AV-1109)', () => {
     render(<App />);
     await userEvent.upload(
       screen.getByTestId('track-input'),
-      [gpxFile('a.gpx', 0, 10), new File(['x'], 'notes.txt', { type: 'text/plain' })],
+      [gpxFile('a.gpx', 0, 10), new File(['x'], 'notes.docx')],
       { applyAccept: false },
     );
-    expect(await within(mergeRegion()).findByRole('alert')).toHaveTextContent('"notes.txt" is not supported.');
+    expect(await within(mergeRegion()).findByRole('alert')).toHaveTextContent('"notes.docx" is not supported.');
     expect(await within(order()).findAllByRole('listitem')).toHaveLength(1);
   });
 });

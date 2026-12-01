@@ -658,3 +658,47 @@ describe('letting a section go (TD-056)', () => {
     expect(container.querySelector('.axis-switch__reason')?.textContent).toBeTruthy();
   });
 });
+
+describe('ChartPanel motorsport charts (AV-1301)', () => {
+  const T = Date.UTC(2024, 0, 1, 10);
+  const drive = (extra: Record<string, unknown>, sport: 'motorsport' | 'cycling' = 'motorsport') => {
+    const activity = makeActivity(
+      Array.from({ length: 12 }, (_, i) => ({
+        time: new Date(T + i * 1000),
+        lat: 40 + i * 0.0002,
+        lon: -3 + 0.00002 * i * i,
+        speedMetersPerSecond: 20,
+        ...extra,
+      })),
+    );
+    activity.metadata.sport = sport;
+    return activity;
+  };
+
+  it('charts each recorded channel with its unit, brake pressure in psi for imperial', () => {
+    const activity = drive({ engineRpm: 6000, gear: 3, throttlePercent: 70, brakeBar: 10, brakeOn: false, steeringDegrees: 5, lateralG: 0.3, longitudinalG: -0.2 });
+    const { rerender } = render(<ChartPanel activity={activity} onXAxisChange={vi.fn()} />);
+    for (const name of ['Engine RPM', 'Gear', 'Throttle', 'Brake pressure', 'Brake switch', 'Steering', 'Lateral G', 'Longitudinal G']) {
+      expect(screen.getByRole('region', { name: `${name} chart` }), name).toBeInTheDocument();
+    }
+    expect(screen.getByRole('region', { name: 'Brake pressure chart' })).toHaveTextContent(/Brake pressure \(bar\)/);
+    // A gear has no unit to bracket.
+    expect(screen.getByRole('region', { name: 'Gear chart' }).querySelector('.chart__title')).toHaveTextContent(/^Gear$/);
+    rerender(<ChartPanel activity={activity} units="imperial" onXAxisChange={vi.fn()} />);
+    expect(screen.getByRole('region', { name: 'Brake pressure chart' })).toHaveTextContent(/Brake pressure \(psi\)/);
+    expect(screen.queryByText(/derived/i)).not.toBeInTheDocument();
+  });
+
+  it('charts derived G as derived, with a note saying where it comes from', () => {
+    render(<ChartPanel activity={drive({})} onXAxisChange={vi.fn()} />);
+    const chart = screen.getByRole('region', { name: 'Lateral G (derived) chart' });
+    expect(chart).toHaveTextContent('Lateral G (derived) (g)');
+    expect(chart).toHaveTextContent(/Derived from GPS speed and heading/);
+    expect(screen.getByRole('region', { name: 'Longitudinal G (derived) chart' })).toBeInTheDocument();
+  });
+
+  it('draws no G for another sport, until the sport is set', () => {
+    render(<ChartPanel activity={drive({}, 'cycling')} onXAxisChange={vi.fn()} />);
+    expect(screen.queryByRole('region', { name: /Lateral G/ })).not.toBeInTheDocument();
+  });
+});

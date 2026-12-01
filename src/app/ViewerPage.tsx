@@ -10,7 +10,7 @@ import { CustomTrackLink } from '../components/CustomTrackLink';
 import { MapVideoLink } from '../components/MapVideoLink';
 import { RouteOverlayLink } from '../components/RouteOverlayLink';
 import { FileDropZone, describeFormats } from '../components/FileDropZone';
-import { SUPPORTED_FORMATS } from '../parsers/detectFormat';
+import { LOG_TEXT_EXTENSIONS, SUPPORTED_FORMATS } from '../parsers/detectFormat';
 import { LapsPanel, hasUsefulLaps } from '../components/LapsPanel';
 import { MapPlaceholder } from '../components/MapPlaceholder';
 import { ACTIVITY_TITLE_ID, SummaryPanel } from '../components/SummaryPanel';
@@ -60,18 +60,21 @@ export function ViewerPage() {
   const rawActivity = useActivityStore((state) => state.activity);
   const error = useActivityStore((state) => state.error);
   const fileName = useActivityStore((state) => state.fileName);
+  const readProgress = useActivityStore((state) => state.readProgress);
+  const stopLoad = useActivityStore((state) => state.stopLoad);
   const loadFile = useActivityStore((state) => state.loadFile);
   const replaceFile = useActivityStore((state) => state.replaceFile);
 
   const viewerState = useMemo(
-    () => selectViewerState({ status, activity: rawActivity, error, fileName }),
-    [status, rawActivity, error, fileName],
+    () => selectViewerState({ status, activity: rawActivity, error, fileName, readProgress }),
+    [status, rawActivity, error, fileName, readProgress],
   );
   // AV-1024 (TD-093). Everything below reads the cleaned view when the clean-up is on, and the
   // activity itself when it is off. The open/close announcements above watch the raw activity, so a
   // settings change is not mistaken for a new file.
   const activity = useCleanedActivity(rawActivity);
   const clear = useActivityStore((state) => state.clear);
+  const setSport = useActivityStore((state) => state.setSport);
 
   const hoveredPointIndex = useInteractionStore((state) => state.hoveredPointIndex);
   const selectedPointIndex = useInteractionStore((state) => state.selectedPointIndex);
@@ -98,6 +101,8 @@ export function ViewerPage() {
    * stays mounted across the two layouts, so the change is heard.
    */
   const liveRef = useRef<HTMLParagraphElement>(null);
+  /** AV-1302. Set when the reader pressed Stop, so that coming back to empty is announced and takes focus. */
+  const stoppedRef = useRef(false);
   const intakeRef = useRef<HTMLDivElement>(null);
   const previousStatus = useRef<string | undefined>(undefined);
   const previousActivity = useRef<Activity | undefined>(undefined);
@@ -110,17 +115,23 @@ export function ViewerPage() {
     // Arriving on the page is not an event; only a change is. A file dropped
     // on an open activity replaces it without leaving the ready state, so a
     // new activity counts as a change too.
+    // The same activity with its sport set by hand (AV-1301) is the same activity: it keeps its id, and keeps focus.
     const replaced =
-      viewerState.status === 'ready' && previousOpen !== undefined && previousOpen !== viewerState.activity;
+      viewerState.status === 'ready' && previousOpen !== undefined && previousOpen.id !== viewerState.activity.id;
     if (previous === undefined || (previous === viewerState.status && !replaced)) return;
     const announce = (message: string) => {
       if (liveRef.current) liveRef.current.textContent = message;
     };
 
     if (viewerState.status === 'ready' && metric) {
+      stoppedRef.current = false;
       document.getElementById(ACTIVITY_TITLE_ID)?.focus();
       // What the page shows: the cleaned figures when the clean-up is on.
       announce(openedMessage(activity ?? viewerState.activity, unitSystem, metric));
+    } else if (stoppedRef.current && viewerState.status === 'empty') {
+      stoppedRef.current = false;
+      intakeRef.current?.querySelector<HTMLElement>('.dropzone__target')?.focus();
+      announce('Reading stopped. Choose a file to open.');
     } else if (previous === 'ready' && viewerState.status === 'empty') {
       intakeRef.current?.querySelector<HTMLElement>('.dropzone__target')?.focus();
       announce('Activity closed. Choose a file to open another.');
@@ -165,7 +176,7 @@ export function ViewerPage() {
       if (!file) return;
       event.preventDefault();
       const extension = file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase();
-      if (!(SUPPORTED_FORMATS as readonly string[]).includes(extension)) {
+      if (![...SUPPORTED_FORMATS, ...LOG_TEXT_EXTENSIONS].includes(extension as never)) {
         const message = `"${file.name}" is not supported. Choose ${describeFormats(SUPPORTED_FORMATS)}.`;
         setDropNotice({ kind: 'unsupported', message });
         if (liveRef.current) liveRef.current.textContent = `${message} The open activity is unchanged.`;
@@ -275,6 +286,23 @@ export function ViewerPage() {
             </p>
           )}
 
+          {/* AV-1302 (TD-110). A data log is read in a worker: how far it has got, and a way to stop. */}
+          {viewerState.status === 'processingFile' && viewerState.progress !== undefined && (
+            <p>
+              <progress className="video__progress" value={viewerState.progress} max={1} aria-label="Reading progress" />{' '}
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  stoppedRef.current = true;
+                  stopLoad();
+                }}
+              >
+                Stop
+              </button>
+            </p>
+          )}
+
           {viewerState.status === 'error' && (
             <ErrorPanel error={viewerState.error} onDismiss={clear} fileName={viewerState.fileName} />
           )}
@@ -342,6 +370,7 @@ export function ViewerPage() {
               activity={readyActivity}
               units={unitSystem}
               metric={resolvePerformanceMetric(readyActivity, performanceMetric)}
+              onSportChange={setSport}
             />
             {/*
               An activity with no coordinates says so once, here, instead of

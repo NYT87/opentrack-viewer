@@ -505,3 +505,15 @@ describe('the clean-up settings (AV-1024)', () => {
     expect(useInteractionStore.getState().selectedLapIndex).toBeUndefined();
   });
 });
+
+describe('a motorsport activity at racing speed (AV-1301)', () => {
+  it('keeps 60 m/s through outlier removal and smoothing', () => {
+    const settings = on({ smoothing: { method: 'movingAverage', strength: 3 } });
+    const drive = makeActivity(track(30, 60, () => ({ speedMetersPerSecond: 60 })));
+    drive.metadata.sport = 'motorsport';
+    const cleaned = cleanActivity(drive, settings).activity;
+    expect(cleaned.points.length).toBe(30);
+    for (const point of cleaned.points.slice(3, -3)) expect(point.speedMetersPerSecond).toBeCloseTo(60, 0);
+
+  });
+});

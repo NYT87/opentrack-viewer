@@ -52,6 +52,15 @@ const FIGURE_NAMES: Record<string, string> = {
   elevation: 'Elevation',
   grade: 'Grade',
   temperature: 'Temperature',
+  // AV-1301.
+  engineRpm: 'Engine RPM',
+  gear: 'Gear',
+  throttle: 'Throttle',
+  brakePressure: 'Brake pressure',
+  brakeSwitch: 'Brake switch',
+  steering: 'Steering',
+  lateralG: 'Lateral G',
+  longitudinalG: 'Longitudinal G',
 };
 
 /** The figures a dial or chart can be of: the offered ones the activity has, and the one the component already reads. */

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { detectFormat, detectSupportedFormat, SUPPORTED_FORMATS } from './detectFormat';
 import { ActivityError } from '../domain/errors';
 import { fixtureFile, readBinaryFixture, readFixture } from '../test/helpers/fixtures';
+import { detectLogFormat, nmeaChecksumOk, sniffDelimiter } from './detectFormat';
 
 const fileOf = (name: string, content: string, type = ''): File =>
   new File([content], name, { type });
@@ -207,5 +208,70 @@ describe('video detection (AV-902)', () => {
     expect(reads[1]![0]).toBeGreaterThanOrEqual(512);
     const readBytes = reads.reduce((sum, [start, end]) => sum + (end - start), 0);
     expect(readBytes).toBeLessThan(file.size + 64 * 1024);
+  });
+});
+
+describe('data log detection (AV-1302)', () => {
+  const log = (name: string) => fileOf(name.replace(/^/, 'renamed-'), readFixture(name));
+
+  it('tells a VBO, NMEA and CSV by what they hold, whatever they are called', async () => {
+    await expect(detectFormat(fileOf('a.dat', readFixture('motorsport-log.vbo')))).resolves.toEqual({ format: 'vbo', via: 'content' });
+    await expect(detectFormat(fileOf('a.txt', readFixture('motorsport-log.nmea')))).resolves.toEqual({ format: 'nmea', via: 'content' });
+    await expect(detectFormat(log('motorsport-log.csv'))).resolves.toEqual({ format: 'csv', via: 'content' });
+    await expect(detectFormat(fileOf('a.log', readFixture('motorsport-log-de.csv')))).resolves.toEqual({ format: 'csv', via: 'content' });
+    await expect(detectFormat(fileOf('a.tsv', 'time\tspeed\n0\t1\n1\t2\n'))).resolves.toEqual({ format: 'csv', via: 'content' });
+  });
+
+  it('falls back to the extension: .vbo, .nmea, .csv and .tsv, but not a plain .txt or .log', async () => {
+    await expect(detectFormat(fileOf('a.vbo', 'garbled'))).resolves.toEqual({ format: 'vbo', via: 'extension' });
+    await expect(detectFormat(fileOf('a.nmea', 'garbled'))).resolves.toEqual({ format: 'nmea', via: 'extension' });
+    await expect(detectFormat(fileOf('a.csv', 'one column'))).resolves.toEqual({ format: 'csv', via: 'extension' });
+    await expect(detectFormat(fileOf('a.tsv', 'one column'))).resolves.toEqual({ format: 'csv', via: 'extension' });
+    await expect(detectFormat(fileOf('a.txt', 'one line of prose'))).rejects.toMatchObject({ code: 'unsupported_format' });
+    await expect(detectFormat(fileOf('a.log', 'one line of prose'))).rejects.toMatchObject({ code: 'unsupported_format' });
+  });
+
+  it('wants valid checksums for NMEA, a header row for CSV, and the same field count in every row', () => {
+    const good = '$GPGGA,101500.00,3500.0000,N,13900.0000,E,1,09,0.9,43.0,M,39.0,M,,*59';
+    expect(nmeaChecksumOk(good)).toBe(true);
+    expect(nmeaChecksumOk(good.replace('*59', '*58'))).toBe(false);
+    expect(detectLogFormat(`${good}\n`)).toBe('nmea');
+    expect(detectLogFormat(`${good.replace('*59', '*58')}\n`)).toBeUndefined();
+    expect(detectLogFormat('1,2\n3,4\n5,6\n')).toBeUndefined();
+    expect(detectLogFormat('a,b\n1,2\n3\n')).toBeUndefined();
+    expect(detectLogFormat('a,b\n1,2\n3,4\n')).toBe('csv');
+    expect(detectLogFormat('[header]\ntime\n[column names]\ntime\n')).toBe('vbo');
+    expect(detectLogFormat('[header]\ntime\n')).toBeUndefined();
+  });
+
+  it('says what a file looks like when it is none of them', async () => {
+    await expect(detectFormat(fileOf('x.bin', 'plain prose\nwith lines'))).rejects.toThrowError(/looks like text that is not a table/);
+    await expect(detectFormat(fileOf('x.bin', new Uint8Array([1, 0, 2, 0, 3]) as unknown as string))).rejects.toThrowError(/looks like binary data/);
+    await expect(detectFormat(fileOf('x.bin', ''))).rejects.toThrowError(/an empty file/);
+  });
+
+  it('refuses MoTeC .ld and AiM .xrk with how to export CSV', async () => {
+    await expect(detectFormat(fileOf('a.ld', 'x'))).rejects.toThrowError(/MoTeC i2.*export the session as CSV/);
+    await expect(detectFormat(fileOf('a.xrk', 'x'))).rejects.toThrowError(/AiM Race Studio.*export the session as CSV/);
+  });
+
+  it('is supported now', async () => {
+    for (const format of ['csv', 'vbo', 'nmea']) expect(SUPPORTED_FORMATS).toContain(format);
+  });
+
+  it('does not take prose, JSON lines, a binary or empty .csv, or a spreadsheet for a table (review)', async () => {
+    expect(detectLogFormat('Hello, world\nDear John, thanks\n')).toBeUndefined();
+    expect(detectLogFormat('{"a":1,"b":2}\n{"a":3,"b":4}\n')).toBeUndefined();
+    await expect(detectFormat(fileOf('a.csv', new Uint8Array([80, 75, 0, 3]) as unknown as string))).rejects.toThrowError(/looks like binary data/);
+    await expect(detectFormat(fileOf('a.csv', ''))).rejects.toThrowError(/an empty file/);
+  });
+
+  it('takes a fully quoted table for one', () => {
+    expect(detectLogFormat('"time","lat"\n"1.0","48.1"\n"2.0","48.2"\n')).toBe('csv');
+  });
+
+  it('takes the delimiter that splits most where a comma is only a decimal (review)', () => {
+    expect(detectLogFormat('Zeit, s;Tempo, km/h;x\n1,5;2,5;3\n2,5;3,5;4\n')).toBe('csv');
+    expect(sniffDelimiter(['a;b;c', '1,5;2;3'])).toBe(';');
   });
 });

@@ -46,6 +46,13 @@ export function PrivacyPage() {
               in the browser&rsquo;s local storage, so they are the same next time.
             </li>
             <li>
+              <strong>Remembered column mappings:</strong> when you open a CSV data log and leave{' '}
+              <em>Remember for files with these columns</em> on (it is on by default), which column
+              is what, its unit, the delimiter and the sport are kept in the browser&rsquo;s local
+              storage, found again by the column names. Never a value from the file, and not the
+              file&rsquo;s name. The latest 50 are kept, and <em>Forget</em> in the step removes one.
+            </li>
+            <li>
               <strong>Fonts you choose to keep:</strong> only if you turn on <em>Keep loaded fonts
               in this browser</em> (off by default), in the browser&rsquo;s IndexedDB. Each can be
               removed from the font list.

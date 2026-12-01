@@ -3,7 +3,16 @@ import {
   elevationUnitLabel,
   formatDistance,
   formatDistanceOnScale,
+  brakePressureUnitLabel,
+  formatBrakePressure,
+  formatBrakeSwitch,
   formatDuration,
+  formatG,
+  formatGear,
+  formatRpm,
+  formatSteering,
+  formatThrottle,
+  toDisplayBrakePressure,
   formatElevation,
   formatPace,
   formatSpeed,
@@ -46,6 +55,7 @@ export function yUnitLabel(series: ChartSeries, units: UnitSystem): string {
   if (series.key === 'elevation') return elevationUnitLabel(units);
   if (series.key === 'pace') return paceUnitLabel(units);
   if (series.key === 'speed') return speedUnitLabel(units);
+  if (series.key === 'brakePressure') return brakePressureUnitLabel(units);
   if (isTemperature(series)) return temperatureUnitLabel(units);
   return series.unit;
 }
@@ -54,6 +64,7 @@ export function toDisplayY(value: number, series: ChartSeries, units: UnitSystem
   if (series.key === 'elevation') return toDisplayElevation(value, units);
   if (series.key === 'pace') return toDisplayPace(value, units);
   if (series.key === 'speed') return toDisplaySpeed(value, units);
+  if (series.key === 'brakePressure') return toDisplayBrakePressure(value, units);
   if (isTemperature(series)) return toDisplayTemperature(value, units);
   return value;
 }
@@ -64,6 +75,24 @@ export function formatSeriesValue(value: number, series: ChartSeries, units: Uni
   if (series.key === 'pace') return formatPace(value, units);
   if (series.key === 'speed') return formatSpeed(value, units);
   if (isTemperature(series)) return formatTemperature(value, units);
+  // AV-1301 (TD-109). The motorsport channels read as a driver says them.
+  switch (series.key) {
+    case 'engineRpm':
+      return formatRpm(value);
+    case 'gear':
+      return formatGear(value);
+    case 'throttle':
+      return formatThrottle(value);
+    case 'brakePressure':
+      return formatBrakePressure(value, units);
+    case 'brakeSwitch':
+      return formatBrakeSwitch(value >= 0.5);
+    case 'steering':
+      return formatSteering(value);
+    case 'lateralG':
+    case 'longitudinalG':
+      return formatG(value);
+  }
   // AV-905: a sensor stream can be small — rotation rate lives between 0 and a
   // few rad/s — and rounding those to whole numbers would show a flat line of
   // zeros. Larger readings, like heart rate or power, stay whole.

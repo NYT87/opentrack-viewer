@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="opentrack-viewer fixtures" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata><name>Synthetic skidpan</name></metadata>
+  <trk>
+    <name>Skidpan</name>
+    <trkseg>
+      <trkpt lat="40.0000000" lon="-3.0000000"><time>2024-01-01T10:00:00Z</time></trkpt>
+      <trkpt lat="39.9999776" lon="-2.9997676"><time>2024-01-01T10:00:01Z</time></trkpt>
+      <trkpt lat="39.9999119" lon="-2.9995497"><time>2024-01-01T10:00:02Z</time></trkpt>
+      <trkpt lat="39.9998070" lon="-2.9993598"><time>2024-01-01T10:00:03Z</time></trkpt>
+      <trkpt lat="39.9996693" lon="-2.9992097"><time>2024-01-01T10:00:04Z</time></trkpt>
+      <trkpt lat="39.9995074" lon="-2.9991087"><time>2024-01-01T10:00:05Z</time></trkpt>
+      <trkpt lat="39.9993314" lon="-2.9990632"><time>2024-01-01T10:00:06Z</time></trkpt>
+      <trkpt lat="39.9991523" lon="-2.9990759"><time>2024-01-01T10:00:07Z</time></trkpt>
+      <trkpt lat="39.9989811" lon="-2.9991460"><time>2024-01-01T10:00:08Z</time></trkpt>
+      <trkpt lat="39.9988286" lon="-2.9992692"><time>2024-01-01T10:00:09Z</time></trkpt>
+      <trkpt lat="39.9987042" lon="-2.9994379"><time>2024-01-01T10:00:10Z</time></trkpt>
+      <trkpt lat="39.9986155" lon="-2.9996416"><time>2024-01-01T10:00:11Z</time></trkpt>
+      <trkpt lat="39.9985683" lon="-2.9998675"><time>2024-01-01T10:00:12Z</time></trkpt>
+      <trkpt lat="39.9985653" lon="-3.0001016"><time>2024-01-01T10:00:13Z</time></trkpt>
+      <trkpt lat="39.9986068" lon="-3.0003294"><time>2024-01-01T10:00:14Z</time></trkpt>
+      <trkpt lat="39.9986902" lon="-3.0005368"><time>2024-01-01T10:00:15Z</time></trkpt>
+      <trkpt lat="39.9988103" lon="-3.0007108"><time>2024-01-01T10:00:16Z</time></trkpt>
+      <trkpt lat="39.9989596" lon="-3.0008406"><time>2024-01-01T10:00:17Z</time></trkpt>
+      <trkpt lat="39.9991289" lon="-3.0009181"><time>2024-01-01T10:00:18Z</time></trkpt>
+      <trkpt lat="39.9993076" lon="-3.0009385"><time>2024-01-01T10:00:19Z</time></trkpt>
+      <trkpt lat="39.9994846" lon="-3.0009006"><time>2024-01-01T10:00:20Z</time></trkpt>
+      <trkpt lat="39.9996490" lon="-3.0008067"><time>2024-01-01T10:00:21Z</time></trkpt>
+      <trkpt lat="39.9997904" lon="-3.0006626"><time>2024-01-01T10:00:22Z</time></trkpt>
+      <trkpt lat="39.9999001" lon="-3.0004774"><time>2024-01-01T10:00:23Z</time></trkpt>
+      <trkpt lat="39.9999713" lon="-3.0002624"><time>2024-01-01T10:00:24Z</time></trkpt>
+      <trkpt lat="39.9999996" lon="-3.0000312"><time>2024-01-01T10:00:25Z</time></trkpt>
+      <trkpt lat="39.9999832" lon="-2.9997980"><time>2024-01-01T10:00:26Z</time></trkpt>
+      <trkpt lat="39.9999230" lon="-2.9995773"><time>2024-01-01T10:00:27Z</time></trkpt>
+      <trkpt lat="39.9998229" lon="-2.9993830"><time>2024-01-01T10:00:28Z</time></trkpt>
+      <trkpt lat="39.9996891" lon="-2.9992270"><time>2024-01-01T10:00:29Z</time></trkpt>
+      <trkpt lat="39.9995299" lon="-2.9991190"><time>2024-01-01T10:00:30Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

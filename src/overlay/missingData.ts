@@ -30,6 +30,15 @@ export const METRIC_MISSING: Record<OverlayMetricKey, string> = {
   climbDistanceLeft: 'This activity has no climbs to count down: it needs elevation and distance.',
   climbHeightLeft: 'This activity has no climbs to count down: it needs elevation and distance.',
   heading: 'This activity has no heading: it needs positions, and 20 m of movement.',
+  // AV-1301 (TD-109).
+  engineRpm: 'This activity has no engine RPM.',
+  gear: 'This activity has no gear.',
+  throttle: 'This activity has no throttle.',
+  brakePressure: 'This activity has no brake pressure.',
+  brakeSwitch: 'This activity has no brake switch.',
+  steering: 'This activity has no steering angle.',
+  lateralG: 'This activity has no lateral G: it needs a recorded one, or a motorsport activity with positions and times to derive it from.',
+  longitudinalG: 'This activity has no longitudinal G: it needs a recorded one, or a motorsport activity with positions and times to derive it from.',
   // AV-1025 (TD-094).
   maxSpeed: 'This activity has no speed: it needs positions or a recorded speed, and times.',
   maxHeartRate: 'This activity has no heart rate.',

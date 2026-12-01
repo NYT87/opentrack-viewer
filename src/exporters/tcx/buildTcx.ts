@@ -2,12 +2,13 @@ import { exportPreservationProblem } from '../preservation';
 import {
   hasValidLocation,
   isPlausibleSpeed,
+  speedLimitMps,
   type Activity,
   type ActivityPoint,
   type ActivityWarning,
 } from '../../domain/activity';
 import { ActivityError } from '../../domain/errors';
-import { decimal, escapeXml, firstDistance, groupBySegment, isoTime } from '../shared';
+import { decimal, escapeXml, firstDistance, groupBySegment, isoTime, motorsportChannelsWarning } from '../shared';
 
 const TCX_NS = 'http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2';
 const TPX_NS = 'http://www.garmin.com/xmlschemas/ActivityExtension/v2';
@@ -68,7 +69,7 @@ export function buildTcx(activity: Activity): { xml: string; warnings: ActivityW
    * this file claims to contain.
    */
   const distanceOrigin = firstDistance(timed);
-  for (const lap of buildLaps(activity, timed)) lines.push(...lapElement(lap, distanceOrigin, offset));
+  for (const lap of buildLaps(activity, timed)) lines.push(...lapElement(lap, distanceOrigin, offset, speedLimitMps(activity.metadata.sport)));
 
   const creator = activity.metadata.creator ?? activity.metadata.device?.name;
   if (creator) {
@@ -121,7 +122,7 @@ function buildLaps(activity: Activity, timed: (ActivityPoint & { time: Date })[]
   ];
 }
 
-function lapElement(lap: TcxLap, distanceOrigin: number, offsetMinutes: number | undefined): string[] {
+function lapElement(lap: TcxLap, distanceOrigin: number, offsetMinutes: number | undefined, speedLimit: number): string[] {
   const lines = [`      <Lap StartTime="${isoTime(lap.startTime, offsetMinutes)}">`];
   lines.push(`        <TotalTimeSeconds>${decimal(lap.durationSeconds, 2)}</TotalTimeSeconds>`);
   lines.push(`        <DistanceMeters>${decimal(lap.distanceMeters, 2)}</DistanceMeters>`);
@@ -131,7 +132,7 @@ function lapElement(lap: TcxLap, distanceOrigin: number, offsetMinutes: number |
 
   for (const track of lap.tracks) {
     lines.push('        <Track>');
-    for (const point of track) lines.push(...trackpoint(point, distanceOrigin, offsetMinutes));
+    for (const point of track) lines.push(...trackpoint(point, distanceOrigin, offsetMinutes, speedLimit));
     lines.push('        </Track>');
   }
 
@@ -143,6 +144,8 @@ function trackpoint(
   point: ActivityPoint & { time: Date },
   distanceOrigin: number,
   offsetMinutes: number | undefined,
+  /** TD-109. The activity's own sport's speed limit: a speed over it is not written. */
+  speedLimit: number,
 ): string[] {
   const lines = ['          <Trackpoint>'];
   lines.push(`            <Time>${isoTime(point.time, offsetMinutes)}</Time>`);
@@ -172,7 +175,7 @@ function trackpoint(
 
   const extensions: string[] = [];
   const speed = point.speedMetersPerSecond;
-  if (isPlausibleSpeed(speed)) extensions.push(`<ns3:Speed>${decimal(speed, 3)}</ns3:Speed>`);
+  if (isPlausibleSpeed(speed, speedLimit)) extensions.push(`<ns3:Speed>${decimal(speed, 3)}</ns3:Speed>`);
   if (finite(point.powerWatts)) {
     extensions.push(`<ns3:Watts>${Math.round(point.powerWatts)}</ns3:Watts>`);
   }
@@ -222,6 +225,8 @@ function collectLossWarnings(
       severity: 'info',
     });
   }
+
+  warnings.push(...motorsportChannelsWarning(activity, 'TCX'));
 
   const laps = activity.laps ?? [];
   if (laps.length > 1) {

@@ -39,7 +39,9 @@ describe('what a file is (AV-1014)', () => {
 
   it('is neither for a file that nothing says is a video or an activity', async () => {
     expect(await classifyOverlayFile(named('notes.txt', 'hello'))).toBeUndefined();
-    expect(await classifyOverlayFile(named('ride.csv', 'a,b'))).toBeUndefined();
+    // AV-1302. A .txt is not taken by its name here: only the formats' own extensions are.
+    expect(await classifyOverlayFile(named('ride.docx', 'a,b'))).toBeUndefined();
+    expect(await classifyOverlayFile(named('ride.csv', 'a,b'))).toBe('activity');
     expect(await classifyOverlayFile(named('no-extension'))).toBeUndefined();
   });
 });

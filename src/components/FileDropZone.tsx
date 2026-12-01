@@ -1,5 +1,5 @@
-import { useCallback, useId, useRef, useState } from 'react';
-import { SUPPORTED_FORMATS } from '../parsers/detectFormat';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { LOG_TEXT_EXTENSIONS, SUPPORTED_FORMATS } from '../parsers/detectFormat';
 
 export interface FileDropZoneProps {
   onFile?: (file: File) => void;
@@ -55,7 +55,12 @@ export function FileDropZone({
   const [isDragging, setIsDragging] = useState(false);
   const [rejection, setRejection] = useState<string | undefined>();
 
-  const accept = acceptedExtensions.map((extension) => `.${extension}`).join(',');
+  // AV-1302. A zone that takes CSV takes the other names a data log goes by (the file's content decides).
+  const names = useMemo(
+    () => (acceptedExtensions.includes('csv') ? [...acceptedExtensions, ...LOG_TEXT_EXTENSIONS] : acceptedExtensions),
+    [acceptedExtensions],
+  );
+  const accept = names.map((extension) => `.${extension}`).join(',');
 
   const handleFiles = useCallback(
     (list: FileList | null | undefined) => {
@@ -63,7 +68,7 @@ export function FileDropZone({
       if (files.length === 0) return;
       const accepted = (file: File) =>
         classify === 'none' ||
-        acceptedExtensions.includes(file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase());
+        names.includes(file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase());
       const refused = files.filter((file) => !accepted(file));
       const reason =
         refused.length === 0
@@ -76,7 +81,7 @@ export function FileDropZone({
       if (onFiles) onFiles(taken);
       else taken.forEach((file) => onFile?.(file));
     },
-    [acceptedExtensions, classify, onFile, onFiles, onRefused, multiple],
+    [acceptedExtensions, names, classify, onFile, onFiles, onRefused, multiple],
   );
 
   const onDrop = useCallback(

@@ -331,3 +331,18 @@ describe('a distance carried in an extension (AV-1109)', () => {
     expect(activity.derived!.distanceMeters).toBeCloseTo(2.22, 2);
   });
 });
+
+describe('motorsport sport names (AV-1301)', () => {
+  const typed = (type: string) =>
+    parseGpx(
+      `<gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1"><trk><type>${type}</type><trkseg><trkpt lat="40" lon="-3"/><trkpt lat="40.001" lon="-3"/></trkseg></trk></gpx>`,
+      { fileName: 'drive.gpx' },
+    ).metadata.sport;
+
+  it('reads motorsport, motorcycling and driving as motorsport, and still cycling as cycling', () => {
+    expect(typed('motorsport')).toBe('motorsport');
+    expect(typed('Motorcycling')).toBe('motorsport');
+    expect(typed('driving')).toBe('motorsport');
+    expect(typed('cycling')).toBe('cycling');
+  });
+});

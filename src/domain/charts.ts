@@ -4,7 +4,7 @@ import {
   resolvePerformanceMetric,
   type PerformanceMetric,
 } from './performance';
-import { getXAxisAvailability } from './series';
+import { deriveGForces, getXAxisAvailability } from './series';
 
 /** Every metric the chart panel knows how to plot. */
 export type ActivityChartKind =
@@ -15,7 +15,16 @@ export type ActivityChartKind =
   | 'cyclingCadence'
   | 'heartRate'
   | 'power'
-  | 'temperature';
+  | 'temperature'
+  // AV-1301 (TD-109).
+  | 'engineRpm'
+  | 'gear'
+  | 'throttle'
+  | 'brakePressure'
+  | 'brakeSwitch'
+  | 'steering'
+  | 'lateralG'
+  | 'longitudinalG';
 
 export interface ActivityChartDefinition {
   kind: ActivityChartKind;
@@ -44,6 +53,15 @@ export const VISIBLE_CHART_KINDS: ActivityChartKind[] = [
   'heartRate',
   'power',
   'temperature',
+  // AV-1301 (TD-109). The car's channels, after the body's and the environment's.
+  'engineRpm',
+  'gear',
+  'throttle',
+  'brakePressure',
+  'brakeSwitch',
+  'steering',
+  'lateralG',
+  'longitudinalG',
 ];
 
 const LABELS: Record<ActivityChartKind, string> = {
@@ -58,10 +76,30 @@ const LABELS: Record<ActivityChartKind, string> = {
   heartRate: 'Heart rate',
   power: 'Power',
   temperature: 'Temperature',
+  engineRpm: 'Engine RPM',
+  gear: 'Gear',
+  throttle: 'Throttle',
+  brakePressure: 'Brake pressure',
+  brakeSwitch: 'Brake switch',
+  steering: 'Steering',
+  lateralG: 'Lateral G',
+  longitudinalG: 'Longitudinal G',
 };
+
+/** AV-1301. What a derived G is called wherever it is shown, so it is never taken for measured. */
+export const DERIVED_SUFFIX = ' (derived)';
+
+/** The note under a derived G chart: where the numbers come from and how far to trust them. */
+export const DERIVED_G_NOTE =
+  'Derived from GPS speed and heading, averaged over one second and held to 5 g. It follows the ' +
+  'line the GPS drew, so it is smoother and lower than a sensor in the car would read.';
 
 function isRunning(activity: Activity): boolean {
   return activity.metadata.sport === 'running';
+}
+
+function isMotorsport(activity: Activity): boolean {
+  return activity.metadata.sport === 'motorsport';
 }
 
 function isCycling(activity: Activity): boolean {
@@ -93,6 +131,7 @@ export function getChartAvailability(
   const defaultXAxisMode: ChartXAxisMode = hasDistance ? 'distance' : 'time';
   const running = isRunning(activity);
   const cycling = isCycling(activity);
+  const motorsport = isMotorsport(activity);
 
   /*
    * AV-908. A file that never said what it was gets whichever of the two the
@@ -121,6 +160,27 @@ export function getChartAvailability(
 
   const { streams } = activity;
 
+  /*
+   * AV-1301 (TD-109). Recorded G is charted as any channel is. Where none is recorded, a motorsport
+   * activity charts G derived from its positions, labelled so; any other sport is told how to get it.
+   */
+  const gForceChart = (
+    kind: 'lateralG' | 'longitudinalG',
+    recorded: boolean,
+    values: (number | undefined)[],
+  ): ActivityChartDefinition => {
+    if (recorded) return define(kind, true);
+    const derivable = values.some((value) => value !== undefined);
+    const entry = define(
+      kind,
+      derivable,
+      motorsport
+        ? 'G is derived from GPS speed and heading, which needs positions and timestamps.'
+        : `This activity has no ${LABELS[kind].toLowerCase()} data. Set the sport to Motorsport to derive it from GPS speed and heading.`,
+    );
+    return derivable ? { ...entry, label: `${entry.label}${DERIVED_SUFFIX}` } : entry;
+  };
+
   return [
     define(
       'elevation',
@@ -141,14 +201,14 @@ export function getChartAvailability(
     define(
       // AV-513: speed answers for cycling what pace answers for running.
       'speed',
-      (cycling || (ambiguous && metric === 'speed')) && (streams.hasSpeed || (hasDistance && hasTime)),
+      (cycling || motorsport || (ambiguous && metric === 'speed')) && (streams.hasSpeed || (hasDistance && hasTime)),
       ambiguous
         ? metric === 'speed'
           ? 'Speed needs recorded speed, or both distance and timestamps.'
           : otherMetric('speed')
-        : cycling
+        : cycling || motorsport
           ? 'Speed needs recorded speed, or both distance and timestamps.'
-          : 'Speed is shown for cycling activities.',
+          : 'Speed is shown for cycling and motorsport activities.',
     ),
     define(
       'cadence',
@@ -168,6 +228,14 @@ export function getChartAvailability(
     define('heartRate', streams.hasHeartRate, 'This activity has no heart rate data.'),
     define('power', streams.hasPower, 'This activity has no power data.'),
     define('temperature', streams.hasTemperature, 'This activity has no temperature data.'),
+    define('engineRpm', streams.hasEngineRpm, 'This activity has no engine RPM data.'),
+    define('gear', streams.hasGear, 'This activity has no gear data.'),
+    define('throttle', streams.hasThrottle, 'This activity has no throttle data.'),
+    define('brakePressure', streams.hasBrakePressure, 'This activity has no brake pressure data.'),
+    define('brakeSwitch', streams.hasBrakeSwitch, 'This activity has no brake switch data.'),
+    define('steering', streams.hasSteering, 'This activity has no steering data.'),
+    gForceChart('lateralG', streams.hasLateralG, deriveGForces(activity).lateral),
+    gForceChart('longitudinalG', streams.hasLongitudinalG, deriveGForces(activity).longitudinal),
   ];
 }
 

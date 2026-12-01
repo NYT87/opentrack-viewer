@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Activity } from '../domain/activity';
+import type { Activity, ActivitySport } from '../domain/activity';
 import { ActivityError, toActivityError } from '../domain/errors';
 import { parseActivityFile } from '../parsers';
 import { useInteractionStore } from './interactionStore';
@@ -14,7 +14,7 @@ export type LoadStatus = 'empty' | 'readingFile' | 'processingFile' | 'ready' | 
 export type ActivityViewerState =
   | { status: 'empty' }
   | { status: 'readingFile'; fileName?: string }
-  | { status: 'processingFile'; fileName?: string }
+  | { status: 'processingFile'; fileName?: string; progress?: number }
   | { status: 'error'; error: ActivityError; fileName?: string }
   | { status: 'ready'; activity: Activity };
 
@@ -25,6 +25,8 @@ export interface ActivitySnapshot {
   error?: ActivityError;
   /** File name shown in the UI. Never persisted (privacy constraint §5). */
   fileName?: string;
+  /** AV-1302. How far a data log has been read, 0 to 1; absent for the formats that read at once. */
+  readProgress?: number;
 }
 
 interface ActivityState extends ActivitySnapshot {
@@ -43,11 +45,21 @@ interface ActivityState extends ActivitySnapshot {
    * show beside the activity it kept.
    */
   replaceFile: (file: File) => Promise<ActivityError | undefined>;
+  /**
+   * AV-1301 (TD-109). Sets the open activity's sport for the session, for a file that did not say or
+   * said it wrongly. Replaces `metadata.sport` on the in-memory activity; the file is never touched, and
+   * every page that reads the activity (charts, stats, overlay, exports) follows.
+   */
+  setSport: (sport: ActivitySport) => void;
   clear: () => void;
+  /** AV-1302 (TD-110). Stops the read of a data log in progress; the viewer goes back to empty. */
+  stopLoad: () => void;
 }
 
 // Invalidated by every new intent, including closing and explicit handoffs.
 let loadGeneration = 0;
+/** AV-1302. Stops the read in progress, if it is one that can be stopped. */
+let loadAbort: AbortController | undefined;
 
 export const useActivityStore = create<ActivityState>((set) => ({
   status: 'empty',
@@ -56,10 +68,16 @@ export const useActivityStore = create<ActivityState>((set) => ({
     const generation = ++loadGeneration;
     // Loading a new file resets every derived interaction (AV-601).
     useInteractionStore.getState().reset();
-    set({ status: 'readingFile', error: undefined, activity: undefined, fileName: file.name });
+    loadAbort?.abort();
+    const abort = (loadAbort = new AbortController());
+    set({ status: 'readingFile', error: undefined, activity: undefined, fileName: file.name, readProgress: undefined });
 
     try {
       const { activity } = await parseActivityFile(file, {
+        signal: abort.signal,
+        onProgress: (fraction) => {
+          if (generation === loadGeneration) set({ readProgress: fraction });
+        },
         // Reading bytes and parsing them are separate waits; a large file
         // spends most of its time in the second.
         onPhase: (phase) => {
@@ -69,10 +87,16 @@ export const useActivityStore = create<ActivityState>((set) => ({
         },
       });
       if (generation !== loadGeneration) return;
-      set({ status: 'ready', activity, error: undefined });
+      set({ status: 'ready', activity, error: undefined, readProgress: undefined });
     } catch (error) {
       if (generation !== loadGeneration) return;
+      // Stopping a read is the reader's choice, not a failure: the viewer is as it was before the file.
+      if (error instanceof ActivityError && error.code === 'extraction_cancelled') {
+        set({ status: 'empty', activity: undefined, error: undefined, fileName: undefined, readProgress: undefined });
+        return;
+      }
       set({
+        readProgress: undefined,
         status: 'error',
         activity: undefined,
         error: toActivityError(error, 'unsupported_format'),
@@ -82,8 +106,10 @@ export const useActivityStore = create<ActivityState>((set) => ({
 
   async replaceFile(file: File) {
     const generation = ++loadGeneration;
+    loadAbort?.abort();
+    const abort = (loadAbort = new AbortController());
     try {
-      const { activity } = await parseActivityFile(file);
+      const { activity } = await parseActivityFile(file, { signal: abort.signal });
       if (generation !== loadGeneration) return undefined;
       useInteractionStore.getState().reset();
       set({ status: 'ready', activity, error: undefined, fileName: file.name });
@@ -95,12 +121,24 @@ export const useActivityStore = create<ActivityState>((set) => ({
   },
 
   setActivity(activity: Activity) {
+    loadAbort?.abort();
     loadGeneration += 1;
     useInteractionStore.getState().reset();
     set({ status: 'ready', activity, error: undefined, fileName: activity.source.fileName });
   },
 
+  setSport(sport: ActivitySport) {
+    set((state) =>
+      state.activity ? { activity: { ...state.activity, metadata: { ...state.activity.metadata, sport } } } : state,
+    );
+  },
+
+  stopLoad() {
+    loadAbort?.abort();
+  },
+
   clear() {
+    loadAbort?.abort();
     loadGeneration += 1;
     useInteractionStore.getState().reset();
     set({ status: 'empty', activity: undefined, error: undefined, fileName: undefined });
@@ -120,7 +158,9 @@ export function selectViewerState(state: ActivitySnapshot): ActivityViewerState 
     return { status: 'error', error: state.error, fileName: state.fileName };
   }
   if (state.status === 'readingFile' || state.status === 'processingFile') {
-    return { status: state.status, fileName: state.fileName };
+    return state.status === 'processingFile'
+      ? { status: state.status, fileName: state.fileName, progress: state.readProgress }
+      : { status: state.status, fileName: state.fileName };
   }
   return { status: 'empty' };
 }

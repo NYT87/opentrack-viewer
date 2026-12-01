@@ -1,4 +1,5 @@
-import type { Activity } from '../domain/activity';
+import { useId } from 'react';
+import { ACTIVITY_SPORT_LABELS, type Activity, type ActivitySport } from '../domain/activity';
 import { MISSING, type UnitSystem } from '../domain/units';
 import { StatGrid } from './StatGrid';
 import type { PerformanceMetric } from '../domain/performance';
@@ -13,6 +14,8 @@ export interface SummaryPanelProps {
   units?: UnitSystem;
   /** AV-908. The metric already resolved against this activity. */
   metric?: PerformanceMetric;
+  /** AV-1301. Offers the sport as a choice that changes the open activity for the session. */
+  onSportChange?: (sport: ActivitySport) => void;
 }
 
 /**
@@ -34,7 +37,8 @@ export interface SummaryPanelProps {
 const LEAD_PREFERENCE = ['distance', 'duration', 'primary', 'movingTime', 'elevationGain', 'avgHeartRate', 'avgPower'];
 const LEAD_COUNT = 3;
 
-export function SummaryPanel({ activity, units = 'metric', metric }: SummaryPanelProps) {
+export function SummaryPanel({ activity, units = 'metric', metric, onSportChange }: SummaryPanelProps) {
+  const sportId = useId();
   const stats = buildSummaryStats(activity, units, metric);
   const lead = LEAD_PREFERENCE.map((key) => stats.find((stat) => stat.key === key))
     .filter((stat): stat is NonNullable<typeof stat> => stat !== undefined && stat.value !== MISSING)
@@ -62,6 +66,30 @@ export function SummaryPanel({ activity, units = 'metric', metric }: SummaryPane
           {points ? ` · ${points} ${points === '1' ? 'point' : 'points'}` : ''}
         </p>
       </header>
+
+      {onSportChange && (
+        <div className="summary__sport">
+          <label className="summary__sport-label" htmlFor={sportId}>
+            Sport
+          </label>
+          <select
+            id={sportId}
+            className="select"
+            value={activity.metadata.sport ?? 'unknown'}
+            onChange={(event) => onSportChange(event.target.value as ActivitySport)}
+            aria-describedby={`${sportId}-help`}
+          >
+            {(Object.keys(ACTIVITY_SPORT_LABELS) as ActivitySport[]).map((sport) => (
+              <option key={sport} value={sport}>
+                {ACTIVITY_SPORT_LABELS[sport]}
+              </option>
+            ))}
+          </select>
+          <p className="summary__sport-help" id={`${sportId}-help`}>
+            For this session only: your file is unchanged.
+          </p>
+        </div>
+      )}
 
       <StatGrid stats={lead} variant="lead" />
       <StatGrid stats={rest} />
