@@ -6,6 +6,7 @@ import { MapVideoPage } from './MapVideoPage';
 import { OverlayPage } from './OverlayPage';
 import { RouteBuilderPage } from './RouteBuilderPage';
 import { TermsPage } from './TermsPage';
+import { PrivacyPage } from './PrivacyPage';
 import { VideoTelemetryPage } from './VideoTelemetryPage';
 import { ViewerPage } from './ViewerPage';
 import { ROUTES } from './routes';
@@ -23,6 +24,7 @@ export function App() {
           <Route path={ROUTES.home} element={<HomePage />} />
           <Route path={ROUTES.viewer} element={<ViewerPage />} />
           <Route path={ROUTES.terms} element={<TermsPage />} />
+          <Route path={ROUTES.privacy} element={<PrivacyPage />} />
           <Route path={ROUTES.videoTelemetry} element={<VideoTelemetryPage />} />
           <Route path={ROUTES.overlays} element={<OverlayPage />} />
           <Route path={ROUTES.routeBuilder} element={<RouteBuilderPage />} />

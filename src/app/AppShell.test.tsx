@@ -304,6 +304,44 @@ describe('Tools menu (AV-012)', () => {
   });
 });
 
+describe('Privacy Policy', () => {
+  it('is a routed page, reachable from the footer and from the terms', async () => {
+    render(<App />);
+    await userEvent.click(screen.getByRole('link', { name: 'Privacy Policy' }));
+    expect(window.location.hash).toBe('#/privacy');
+    expect(await screen.findByRole('heading', { name: 'Privacy Policy' })).toBeInTheDocument();
+
+    window.location.hash = '#/terms';
+    await screen.findByRole('heading', { name: 'Terms and Conditions' });
+    await userEvent.click(within(screen.getByRole('main')).getByRole('link', { name: 'Privacy Policy' }));
+    expect(await screen.findByRole('heading', { name: 'Privacy Policy' })).toBeInTheDocument();
+  });
+
+  it('says what is collected, kept and seen by each map provider, how to delete it, and whom to ask', async () => {
+    window.location.hash = '#/privacy';
+    render(<App />);
+    const page = await screen.findByRole('main');
+    expect(page).toHaveTextContent(/no cookies/i);
+    expect(page).toHaveTextContent(/no analytics/i);
+    expect(page).toHaveTextContent(/local storage/i);
+    expect(page).toHaveTextContent(/IndexedDB/);
+    for (const provider of ['OpenStreetMap', 'OpenFreeMap', 'MapTiler', 'Amazon Web Services']) expect(page).toHaveTextContent(provider);
+    expect(page).toHaveTextContent(/clear this site.s data/i);
+    expect(within(page).getByRole('link', { name: 'nyt87@proton.me' })).toHaveAttribute('href', 'mailto:nyt87@proton.me');
+    expect(screen.getByRole('note')).toHaveTextContent(/draft/i);
+    expect(FakeMap.instances).toHaveLength(0);
+  });
+
+  it('is named, with the contact address, in the footer and the terms', async () => {
+    window.location.hash = '#/terms';
+    render(<App />);
+    const page = await screen.findByRole('main');
+    expect(page).toHaveTextContent(/MIT License/);
+    expect(within(page).getByRole('link', { name: 'nyt87@proton.me' })).toHaveAttribute('href', 'mailto:nyt87@proton.me');
+    expect(screen.getByRole('link', { name: 'Contact' })).toHaveAttribute('href', 'mailto:nyt87@proton.me');
+  });
+});
+
 describe('Terms and Conditions (AV-008)', () => {
   it('is a routed page, reachable from the footer', async () => {
     render(<App />);

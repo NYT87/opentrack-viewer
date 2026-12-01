@@ -295,7 +295,14 @@ body {
   padding: 18px 24px 22px;
   border-top: 1px solid var(--border);
   text-align: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0 20px;
 }
+
+.footer__legal { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; }
 
 .footer__credit { margin: 0; }
 .footer__heart { color: var(--error); }
@@ -1477,7 +1484,8 @@ input[type='color']:focus-visible {
 /* At every size, standalone small targets keep WCAG 2.2's 24px. */
 /* The padding comes out of the list's gap, so the footer is no taller than before. */
 .footer__link { display: inline-block; vertical-align: top; padding-block: 4px; }
-.footer__list { gap: 2px; margin-block: -4px; }
+.footer__list, .footer__legal { margin-block: -4px; }
+.footer__list { gap: 2px; }
 input[type='range'] { min-height: 24px; }
 /* Padding, not display: flex, so the disclosure triangle stays. */
 summary { padding-block: 3px; }
@@ -1532,7 +1540,8 @@ main h2[tabindex='-1']:focus-visible { outline: 2px solid var(--accent); outline
   .editor__mode,
   .overlay-controls__choice { min-height: 44px; align-items: center; }
   .footer__link { padding-block: 12px; }
-  .footer__list { gap: 0; margin-block: -12px; }
+  .footer__list, .footer__legal { margin-block: -12px; }
+  .footer__list { gap: 0; }
   /* Doubled class: MapLibre's own stylesheet sets these at the same specificity, later. */
   .maplibregl-ctrl.maplibregl-ctrl-group button { width: 44px; height: 44px; }
   /* Standalone links grow to a target; a link inside a sentence stays as text. */

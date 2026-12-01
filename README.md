@@ -419,3 +419,12 @@ can configure HTTP headers may add that protection separately. See the
 CI grants read permissions to verification, Pages read access to the build, and
 Pages/OIDC write access only to deployment, following the
 [Pages deployment requirements](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The bundled fonts are under the SIL Open Font License, with
+each licence file beside its font in `public/fonts/`. Map data belongs to its providers and
+contributors and is credited on each map.
+
+Questions, including about the [Terms and Conditions](https://nyt87.github.io/opentrack-viewer/#/terms)
+and the [Privacy Policy](https://nyt87.github.io/opentrack-viewer/#/privacy): nyt87@proton.me.

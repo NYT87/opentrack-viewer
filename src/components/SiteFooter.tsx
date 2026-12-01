@@ -10,6 +10,8 @@ import { ROUTES } from '../app/routes';
 export const GITHUB_URL = 'https://github.com/NYT87/opentrack-viewer';
 export const ISSUES_URL = `${GITHUB_URL}/issues`;
 const COMPANY_URL = 'https://nyt87.github.io/';
+/** Where questions about the app, its terms and its privacy policy go. */
+export const CONTACT_EMAIL = 'nyt87@proton.me';
 
 /** Small route glyph, matching the app icon. Decorative next to the wordmark. */
 function BrandMark() {
@@ -64,11 +66,6 @@ export function SiteFooter() {
                 Open an activity
               </Link>
             </li>
-            <li>
-              <Link className="footer__link" to={ROUTES.terms}>
-                Terms and Conditions
-              </Link>
-            </li>
           </ul>
         </nav>
 
@@ -116,6 +113,18 @@ export function SiteFooter() {
           </a>
           .
         </p>
+        {/* The legal pages and the contact on the credit's line, so the footer is no taller for them. */}
+        <nav className="footer__legal" aria-label="Legal">
+          <Link className="footer__link" to={ROUTES.terms}>
+            Terms and Conditions
+          </Link>
+          <Link className="footer__link" to={ROUTES.privacy}>
+            Privacy Policy
+          </Link>
+          <a className="footer__link" href={`mailto:${CONTACT_EMAIL}`}>
+            Contact
+          </a>
+        </nav>
       </div>
     </footer>
   );

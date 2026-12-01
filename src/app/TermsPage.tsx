@@ -1,3 +1,7 @@
+import { Link } from 'react-router-dom';
+import { CONTACT_EMAIL, GITHUB_URL } from '../components/SiteFooter';
+import { ROUTES } from './routes';
+
 /**
  * AV-008. Informational route. It mounts no upload, map, chart or processing
  * component, so visiting it cannot disturb a loaded activity — the store keeps
@@ -37,13 +41,17 @@ export function TermsPage() {
         <section className="prose">
           <h3 className="prose__title">Maps are the exception</h3>
           <p>
-            When the basemap is enabled, the map requests tiles from a third-party tile provider:
-            OpenStreetMap for the maps in the viewer and the other tools, and OpenFreeMap for the
-            map video. Those requests reveal the approximate area you are looking at, and are
-            subject to that provider&rsquo;s own terms and privacy practices. They never include
-            your activity file, your route coordinates or any other data from it. You can turn the
-            basemap off in Settings, which stops these requests. The map video page starts on route
-            only when it is off, and asks before using an online map there.
+            When a map is shown, your browser requests tiles from a third-party tile provider:
+            OpenStreetMap for the viewer and the Route Builder; OpenFreeMap, or MapTiler with your
+            own key, for the map video, the map image and the overlay&rsquo;s route inset; and
+            terrain tiles hosted on Amazon Web Services for the map video&rsquo;s 3D terrain.
+            Those requests reveal the approximate area you are looking at, and are subject to that
+            provider&rsquo;s own terms and privacy practices. They never include your activity
+            file, your route coordinates or any other data from it. You can turn the basemap off
+            in Settings, which stops these requests. The map video page starts on route only when
+            it is off, and asks before using an online map there. The{' '}
+            <Link className="link" to={ROUTES.privacy}>Privacy Policy</Link> says what each
+            provider sees and what the app keeps in your browser.
           </p>
         </section>
 
@@ -84,6 +92,27 @@ export function TermsPage() {
             what the chosen format could not carry. Whichever format you open, the app can only
             show what a file actually contains: fields a device did not record cannot be
             reconstructed.
+          </p>
+        </section>
+
+        <section className="prose">
+          <h3 className="prose__title">Licence</h3>
+          <p>
+            OpenTrack Viewer is open source under the MIT License: you may use, copy, change and
+            share it, keeping the copyright and licence notice. The full text is in the{' '}
+            <a className="link" href={`${GITHUB_URL}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">
+              LICENSE file
+            </a>
+            . The bundled fonts are under the SIL Open Font License, shipped beside each font, and
+            map data belongs to its providers and contributors, credited on each map.
+          </p>
+        </section>
+
+        <section className="prose">
+          <h3 className="prose__title">Contact</h3>
+          <p>
+            OpenTrack Viewer is made by nyt87. Questions about these terms:{' '}
+            <a className="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.
           </p>
         </section>
       </div>

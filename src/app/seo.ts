@@ -86,6 +86,12 @@ const ROUTE_METADATA: Record<string, RouteMetadata> = {
       'How to bring the overlay into Premiere Pro, After Effects, Final Cut Pro or DaVinci Resolve: ' +
       'which export to choose, importing it, and placing it over your clip.',
   },
+  [ROUTES.privacy]: {
+    title: `Privacy Policy — ${SITE_NAME}`,
+    description:
+      'OpenTrack Viewer collects nothing: no account, no cookies, no analytics. What it keeps in ' +
+      'your browser, and what the map providers see when a map is shown.',
+  },
   [ROUTES.terms]: {
     title: `Terms and Conditions — ${SITE_NAME}`,
     description:
