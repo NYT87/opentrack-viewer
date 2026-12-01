@@ -54,6 +54,11 @@ describe('Data for editors', () => {
     expect(screen.getByText(/The privacy trim applies/)).toBeInTheDocument();
   });
 
+  it('links to the guides for video editors (AV-1035)', () => {
+    setup();
+    expect(screen.getByRole('link', { name: /^Guides for video editors/ })).toHaveAttribute('href', '#/guides');
+  });
+
   it('has one button for each format', () => {
     setup();
     for (const name of [

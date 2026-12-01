@@ -231,7 +231,7 @@ describe('the export panel (AV-1006)', () => {
     await act(async () => jobs[0]!.reject(new OverlayExportError('cancelled', 'The export was stopped.')));
 
     expect(screen.getByRole('status')).toHaveTextContent('Export stopped. Nothing was saved.');
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /\.zip|\.mov|\.webm/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export PNG sequence' })).toBeEnabled();
   });
 
@@ -411,7 +411,7 @@ describe('the export panel (AV-1006)', () => {
     it('is not flagged while it still matches the preview', async () => {
       const utils = setup();
       await finish(utils);
-      expect(screen.getByRole('link')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /\.zip|\.mov|\.webm/ })).toBeInTheDocument();
       expect(stale()).not.toBeInTheDocument();
     });
 
@@ -428,7 +428,7 @@ describe('the export panel (AV-1006)', () => {
       again(utils, change);
       expect(stale()).toBeInTheDocument();
       // The file is still there to download if that is what the reader wants.
-      expect(screen.getByRole('link')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /\.zip|\.mov|\.webm/ })).toBeInTheDocument();
       again(utils, {});
       expect(stale()).not.toBeInTheDocument();
     });
@@ -546,6 +546,20 @@ describe('a transparent MOV and the editor choice (AV-1034)', () => {
     await userEvent.selectOptions(editor(), 'Final Cut Pro');
     expect(panel()).toHaveTextContent('Format set to Transparent MOV (PNG frames).');
     expect(screen.getByTestId('editor-why')).toHaveTextContent(/From the editor’s documentation; not yet checked in Final Cut Pro/);
+  });
+
+  it('links the editor choice to that editor’s guide, and any editor to the index (AV-1035)', async () => {
+    setup();
+    expect(within(panel()).getByRole('link', { name: /^Guides for video editors/ })).toHaveAttribute('href', '#/guides');
+    for (const [label, slug] of [
+      ['Premiere Pro', 'premiere-pro'],
+      ['After Effects', 'after-effects'],
+      ['Final Cut Pro', 'final-cut-pro'],
+      ['DaVinci Resolve', 'davinci-resolve'],
+    ] as const) {
+      await userEvent.selectOptions(editor(), label);
+      expect(within(panel()).getByRole('link', { name: new RegExp(`^Guide for ${label}`) })).toHaveAttribute('href', `#/guides/${slug}`);
+    }
   });
 
   it('turns source numbering off for a MOV and says when it holds no timecode track', async () => {

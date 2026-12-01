@@ -1,3 +1,4 @@
+import { GUIDES } from '../guides/guides';
 import { ROUTES } from './routes';
 
 /**
@@ -79,6 +80,12 @@ const ROUTE_METADATA: Record<string, RouteMetadata> = {
       'Turn a GPX, FIT, TCX or KML activity into a short video of the route drawing itself over a ' +
       'map. The video is made in this browser tab; the activity is never uploaded.',
   },
+  [ROUTES.guides]: {
+    title: `Guides for video editors — ${SITE_NAME}`,
+    description:
+      'How to bring the overlay into Premiere Pro, After Effects, Final Cut Pro or DaVinci Resolve: ' +
+      'which export to choose, importing it, and placing it over your clip.',
+  },
   [ROUTES.terms]: {
     title: `Terms and Conditions — ${SITE_NAME}`,
     description:
@@ -88,6 +95,15 @@ const ROUTE_METADATA: Record<string, RouteMetadata> = {
 };
 
 export function metadataForRoute(pathname: string): RouteMetadata {
+  const guide = GUIDES.find((entry) => pathname.toLowerCase().replace(/\/$/, '') === `${ROUTES.guides}/${entry.slug}`);
+  if (guide) {
+    return {
+      title: `${guide.name}: bring the overlay in — ${SITE_NAME}`,
+      description: `Which export to choose for ${guide.name}, how to import it and place it over your clip, and what to do when it looks wrong.`,
+    };
+  }
+  // An unknown guide (or a stray slash) still shows the guides' title, not the home page's.
+  if (pathname.toLowerCase().startsWith(`${ROUTES.guides}/`)) return ROUTE_METADATA[ROUTES.guides]!;
   return ROUTE_METADATA[pathname] ?? DEFAULT_METADATA;
 }
 

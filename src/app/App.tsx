@@ -1,5 +1,6 @@
 import { HashRouter, Route, Routes } from 'react-router-dom';
 import { AppShell } from './AppShell';
+import { GuidePage, GuidesIndexPage } from './GuidePages';
 import { HomePage } from './HomePage';
 import { MapVideoPage } from './MapVideoPage';
 import { OverlayPage } from './OverlayPage';
@@ -26,6 +27,8 @@ export function App() {
           <Route path={ROUTES.overlays} element={<OverlayPage />} />
           <Route path={ROUTES.routeBuilder} element={<RouteBuilderPage />} />
           <Route path={ROUTES.mapVideo} element={<MapVideoPage />} />
+          <Route path={ROUTES.guides} element={<GuidesIndexPage />} />
+          <Route path={`${ROUTES.guides}/:editor`} element={<GuidePage />} />
           {/* Unknown hashes land on the homepage rather than a blank screen. */}
           <Route path="*" element={<HomePage />} />
         </Route>

@@ -12,6 +12,7 @@ import { addSeconds } from '../overlay/timecode';
 import { buildOverlayTimeline, type VideoTimeWarp } from '../overlay/timeline';
 import { trimRange, type VideoTrim } from '../overlay/trim';
 import type { OverlayMedia, OverlayVideo } from '../state/overlayStore';
+import { GUIDES_INDEX_HREF } from '../guides/guides';
 import { download } from './ExportPanel';
 
 interface EditorDataPanelProps {
@@ -157,7 +158,11 @@ export function EditorDataPanel({ video, activity, offsetSeconds, videoWarp, tri
       <p>
         The overlay’s numbers for your editor’s own graphics, at the same moments as the exported
         frames: {frameCount} frames at {Number(fps.toFixed(3))} fps. A frame outside the activity has no value.
-        Nothing is uploaded.
+        Nothing is uploaded.{' '}
+        <a className="link" href={GUIDES_INDEX_HREF} target="_blank" rel="noopener noreferrer">
+          Guides for video editors<span className="visually-hidden"> (opens in a new tab)</span>
+        </a>
+        .
       </p>
       <fieldset className="editor__modes" disabled={busy !== undefined}>
         <legend className="summary__label">Figures</legend>

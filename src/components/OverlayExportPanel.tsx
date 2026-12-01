@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Activity } from '../domain/activity';
 import { formatDuration, type UnitSystem } from '../domain/units';
+import { GUIDES, GUIDES_INDEX_HREF, guideHref } from '../guides/guides';
 import { EDITORS, formatForEditor, type EditorId } from '../overlay/export/editors';
 import { movTimecode } from '../overlay/export/movWriter';
 import { storageLimitBytes } from '../overlay/export/archiveSink';
@@ -205,6 +206,7 @@ export function OverlayExportPanel({
     if (recorded && (recorded !== 'webm' || webmState.status === 'ready')) setFormat(recorded);
   };
   const editorChoice = EDITORS.find((entry) => entry.id === editor);
+  const editorGuide = GUIDES.find((guide) => guide.editor === editor);
 
   const storageLimitBytesNow =
     storageState.status === 'ready' ? storageLimitBytes(storageState.storage, container) : ZIP_MAX_BYTES;
@@ -517,6 +519,16 @@ export function OverlayExportPanel({
                 editorChoice?.why
               )}
             </p>
+            {/* AV-1035: outside the described text, so it is read as a link; a new tab keeps the export. */}
+            <a
+              className="link"
+              href={editorGuide ? guideHref(editorGuide.slug) : GUIDES_INDEX_HREF}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {editorGuide ? `Guide for ${editorGuide.name}` : 'Guides for video editors'}
+              <span className="visually-hidden"> (opens in a new tab)</span>
+            </a>
           </div>
           {/* The select changes the radios: said, since a screen reader hears a description only on focus. */}
           <p className="visually-hidden" aria-live="polite">
