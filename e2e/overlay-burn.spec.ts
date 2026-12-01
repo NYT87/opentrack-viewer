@@ -225,7 +225,7 @@ test('stops on request, keeps nothing, and can be started again', async ({ page 
 
   await panel.getByRole('button', { name: 'Stop render' }).click();
   await expect(panel.getByRole('status')).toContainText('Render stopped. Nothing was saved.');
-  await expect(panel.getByRole('link')).toHaveCount(0);
+  await expect(panel.getByRole('link', { name: /\.(zip|mov|webm|mp4)/ })).toHaveCount(0);
   await expect.poll(() => storedArchives(page)).toEqual([]);
   await expect(render).toBeEnabled();
 });

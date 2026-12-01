@@ -76,6 +76,11 @@ export function SiteFooter() {
           <h2 className="footer__heading">Project</h2>
           <ul className="footer__list">
             <li>
+              <Link className="footer__link" to={ROUTES.guides}>
+                Guides for video editors
+              </Link>
+            </li>
+            <li>
               <a
                 className="footer__link"
                 href={GITHUB_URL}

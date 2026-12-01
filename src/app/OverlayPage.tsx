@@ -6,6 +6,7 @@ import { readPrivacyTrim } from '../overlay/privacyTrim';
 import { FileDropZone } from '../components/FileDropZone';
 import { ErrorPanel, WarningList } from '../components/ErrorPanel';
 import { BurnedInExportPanel } from '../components/BurnedInExportPanel';
+import { EditorDataPanel } from '../components/EditorDataPanel';
 import { OverlayExportPanel } from '../components/OverlayExportPanel';
 import { OverlayPreview } from '../components/OverlayPreview';
 import { RouteOverlayPanel } from '../components/RouteOverlayPanel';
@@ -729,6 +730,16 @@ export function OverlayPage() {
                   units={unitSystem}
                   media={media}
                   onFinishedChange={videoFinished}
+                />
+                <EditorDataPanel
+                  video={source.video}
+                  activity={source.activity}
+                  offsetSeconds={offsetSeconds}
+                  videoWarp={videoWarp}
+                  trim={trim}
+                  privacyTrim={readPrivacyTrim(controls.privacyTrim)}
+                  units={unitSystem}
+                  media={media}
                 />
               </div>
             )}

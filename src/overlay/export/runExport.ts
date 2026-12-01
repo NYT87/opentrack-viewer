@@ -1,6 +1,7 @@
 import { OverlayExportError } from './errors';
 import { formatStartTimecode, sameFrameRate, type SourceTimecode } from '../timecode';
 import { frameVideoTime } from './plan';
+import { MovWriter, movTimecode } from './movWriter';
 import { ZipWriter, type ZipSink } from './zip';
 
 /**
@@ -31,6 +32,9 @@ export interface RunExportOptions {
   /** Draws the overlay at this video time and returns it as a PNG. */
   renderFrame: (frameIndex: number, videoTimeSeconds: number) => Promise<Uint8Array>;
   sink: ZipSink;
+  /** AV-1034. A QuickTime movie of the frames, not a ZIP: needs the sink to patch a header. */
+  container?: 'mov';
+  writeAt?: (chunk: Uint8Array, position: number) => void;
   signal?: AbortSignal;
   onProgress?: (framesDone: number, frameCount: number) => void;
   /** Stamp on every file in the archive; injectable so output is reproducible. */
@@ -120,10 +124,24 @@ export async function runExport(options: RunExportOptions): Promise<RunExportRes
   const { frameCount, fps, signal, onProgress } = options;
   const firstNumber = firstFrameNumber(options);
   const modified = options.modified ?? new Date();
-  const zip = new ZipWriter(options.sink);
+  const writeAt = options.writeAt;
+  if (options.container === 'mov' && !writeAt) {
+    throw new OverlayExportError('storage_failed', 'This browser cannot patch a movie file it is writing.');
+  }
+  const mov =
+    options.container === 'mov' && writeAt
+      ? new MovWriter(
+          { write: (chunk) => options.sink.write(chunk), writeAt },
+          { width: options.width, height: options.height, fps, timecode: movTimecode(fps, options.startTimecode) },
+          modified,
+        )
+      : undefined;
+  const zip = mov ? undefined : new ZipWriter(options.sink);
 
   throwIfStopped(signal);
-  await zip.add(METADATA_FILE_NAME, new TextEncoder().encode(exportMetadata(options)), modified);
+  // The movie carries its timecode in its own track; the ZIP's metadata file states it.
+  if (mov) await mov.begin();
+  else await zip!.add(METADATA_FILE_NAME, new TextEncoder().encode(exportMetadata(options)), modified);
   onProgress?.(0, frameCount);
 
   for (let index = 0; index < frameCount; index += 1) {
@@ -141,10 +159,11 @@ export async function runExport(options: RunExportOptions): Promise<RunExportRes
     }
     // A stop that arrived while the frame was drawing still lands before it is kept.
     throwIfStopped(signal);
-    await zip.add(frameFileName(index, frameCount, firstNumber), png, modified);
+    if (mov) await mov.addFrame(png);
+    else await zip!.add(frameFileName(index, frameCount, firstNumber), png, modified);
     onProgress?.(index + 1, frameCount);
   }
 
-  const { bytes } = await zip.finish();
+  const { bytes } = mov ? await mov.finish() : await zip!.finish();
   return { frameCount, bytes };
 }

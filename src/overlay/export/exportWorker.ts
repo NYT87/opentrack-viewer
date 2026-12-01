@@ -81,6 +81,7 @@ async function run(request: ExportRequest, controller: AbortController): Promise
       numberFramesBySource: request.numberFramesBySource,
       signal: controller.signal,
       sink: archive.sink,
+      ...(request.container === 'mov' ? { container: 'mov' as const, writeAt: archive.patchAt } : {}),
       renderFrame: async (index, videoTime) => {
         // AV-1023. A route inset with a map has its picture asked of the page, one frame at a time, and let go once drawn.
         const insets = await acquireInsets(renderer, post, index, from + videoTime, controller.signal);
@@ -101,7 +102,9 @@ async function run(request: ExportRequest, controller: AbortController): Promise
       },
     });
 
-    const file = await archive.finish();
+    const stored = await archive.finish();
+    // The memory storage types everything as a ZIP.
+    const file = request.container === 'mov' ? stored.slice(0, stored.size, 'video/quicktime') : stored;
     scope.postMessage({
       type: 'done',
       file,

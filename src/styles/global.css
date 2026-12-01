@@ -1886,3 +1886,10 @@ input[type='range'].privacy-trim__handle { appearance: none; -webkit-appearance:
 .cleanup__table th, .cleanup__table td { padding: 4px 16px 4px 0; text-align: left; border-bottom: 1px solid var(--border); }
 .cleanup__table thead th { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .cleanup__table tbody th { font-weight: 400; }
+
+/* AV-1035: the editor guides render lists and inline code inside .prose. */
+.guide ul, .guide ol { margin: 0; padding-left: 1.4em; color: var(--text-muted); line-height: 1.6; max-width: 66ch; }
+.guide li + li { margin-top: 4px; }
+.guide code { font-family: monospace; font-size: 0.92em; }
+.guide { overflow-wrap: anywhere; }
+.guide .page__title { margin-top: 0; }

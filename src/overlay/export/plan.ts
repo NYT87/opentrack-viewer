@@ -27,6 +27,18 @@ export function formatFrameRate(fps: number): string {
   return Math.abs(fps - 24000 / 1001) < 1e-6 ? '23.976' : String(short);
 }
 
+/**
+ * The offered rate nearest the video's own, so a 25 fps video starts at 25 and
+ * a GoPro's 29.97 starts at 29.97, not at a 30 that would drift (TD-059).
+ */
+export function nearestFrameRate(frameIntervalSeconds: number | undefined): number {
+  if (!frameIntervalSeconds || !(frameIntervalSeconds > 0)) return DEFAULT_EXPORT_FRAME_RATE;
+  const own = 1 / frameIntervalSeconds;
+  return EXPORT_FRAME_RATES.reduce((best, rate) =>
+    Math.abs(rate - own) < Math.abs(best - own) ? rate : best,
+  );
+}
+
 /** Pictures taller than this are not offered; 8K frames would not fit a 4 GB archive for long. */
 export const EXPORT_HEIGHT_PRESETS = [720, 1080, 2160] as const;
 
@@ -42,6 +54,9 @@ const BYTES_PER_1080P_FRAME = 125_000;
 const MIN_BYTES_PER_FRAME = 4_500;
 const MS_PER_1080P_FRAME = 20;
 const PIXELS_1080P = 1920 * 1080;
+/** A ZIP file's local and central headers with a 16-character name, against a movie's size and offset entries. */
+const ZIP_BYTES_PER_FILE = 30 + 46 + 2 * 16;
+const MOV_BYTES_PER_FRAME = 4 + 8;
 
 export interface ExportDimensions {
   width: number;
@@ -66,6 +81,11 @@ export interface ExportPlanInput {
    * a file on disk, far less in memory. Defaults to the ZIP format's own limit.
    */
   limitBytes?: number;
+  /**
+   * AV-1034 (TD-106). A QuickTime movie of the same frames: the PNG sequence's size less the ZIP's
+   * headers, no limit on the number of files, and no 4 GB limit beyond what the storage holds.
+   */
+  container?: 'zip' | 'mov';
 }
 
 export interface ExportPlan extends ExportDimensions {
@@ -86,12 +106,16 @@ export function planExport({
   fps,
   width,
   height,
-  limitBytes = ZIP_MAX_BYTES,
+  limitBytes,
+  container = 'zip',
 }: ExportPlanInput): ExportPlan {
+  const mov = container === 'mov';
+  limitBytes ??= mov ? Number.MAX_SAFE_INTEGER : ZIP_MAX_BYTES;
   const rate = fps > 0 ? fps : DEFAULT_EXPORT_FRAME_RATE;
   const frameCount = Math.max(1, Math.ceil(Math.max(0, videoDurationSeconds) * rate - 1e-6));
   const scale = (width * height) / PIXELS_1080P;
-  const estimatedBytes = Math.round(frameCount * Math.max(MIN_BYTES_PER_FRAME, BYTES_PER_1080P_FRAME * scale));
+  const perFrame = Math.max(MIN_BYTES_PER_FRAME, BYTES_PER_1080P_FRAME * scale);
+  const estimatedBytes = Math.round(frameCount * (mov ? perFrame - ZIP_BYTES_PER_FILE + MOV_BYTES_PER_FRAME : perFrame));
   return {
     width,
     height,
@@ -101,7 +125,7 @@ export function planExport({
     estimatedBytes,
     estimatedSeconds: (frameCount * MS_PER_1080P_FRAME * Math.max(scale, 0.05)) / 1000,
     // One more file than there are frames: the metadata.
-    fitsArchive: estimatedBytes < limitBytes && frameCount + 1 <= ZIP_MAX_ENTRIES,
+    fitsArchive: estimatedBytes < limitBytes && (mov || frameCount + 1 <= ZIP_MAX_ENTRIES),
     limitBytes,
   };
 }

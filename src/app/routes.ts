@@ -30,6 +30,8 @@ export const ROUTES = {
    * camera and its tiles have no place on the overlay page.
    */
   mapVideo: '/map-video',
+  /** AV-1035. The editor guides: an index here and `/guides/<slug>` for each (TD-107). */
+  guides: '/guides',
 } as const;
 
 /**

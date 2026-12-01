@@ -25,8 +25,10 @@ export const MEMORY_SINK_LIMIT_BYTES = 1_000_000_000;
  * against this before any frame is drawn, so a job that cannot be stored is
  * refused up front instead of failing after minutes of drawing.
  */
-export function storageLimitBytes(storage: ArchiveStorage): number {
-  return storage === 'opfs' ? ZIP_MAX_BYTES : MEMORY_SINK_LIMIT_BYTES;
+export function storageLimitBytes(storage: ArchiveStorage, container: 'zip' | 'mov' = 'zip'): number {
+  // AV-1034. A movie's offsets are 64-bit: a file is limited by the disk, which says so on a short write.
+  if (storage === 'opfs') return container === 'mov' ? Number.MAX_SAFE_INTEGER : ZIP_MAX_BYTES;
+  return MEMORY_SINK_LIMIT_BYTES;
 }
 
 export interface ArchiveSink {
@@ -37,6 +39,11 @@ export interface ArchiveSink {
    * a burned-in render needs file storage and an image sequence does not.
    */
   writeAt?: (chunk: Uint8Array, position: number) => void;
+  /**
+   * AV-1034. Overwrites bytes already written, on either storage (memory patches the chunks it
+   * holds): a MOV's `mdat` size needs no file, so a movie can be made where the sequence can.
+   */
+  patchAt: (chunk: Uint8Array, position: number) => void;
   storage: ArchiveStorage;
   /** Closes the archive and hands back the finished file. */
   finish(): Promise<Blob>;
@@ -90,7 +97,13 @@ async function createOpfsSink(archiveName: string): Promise<ArchiveSink> {
   };
 
   const writeAt = (chunk: Uint8Array, at: number): number => {
-    const written = access.write(chunk, { at });
+    let written = -1;
+    try {
+      written = access.write(chunk, { at });
+    } catch (error) {
+      // Chromium throws, rather than counting short, when the origin's quota runs out.
+      if (!(error instanceof DOMException && error.name === 'QuotaExceededError')) throw error;
+    }
     // A short write is a full disk or an exhausted quota: say so, do not truncate.
     if (written !== chunk.length) {
       throw new OverlayExportError(
@@ -104,6 +117,7 @@ async function createOpfsSink(archiveName: string): Promise<ArchiveSink> {
   return {
     storage: 'opfs',
     writeAt: (chunk, at) => void writeAt(chunk, at),
+    patchAt: (chunk, at) => void writeAt(chunk, at),
     sink: {
       write(chunk) {
         position += writeAt(chunk, position);
@@ -129,6 +143,15 @@ function createMemorySink(): ArchiveSink {
   let bytes = 0;
   return {
     storage: 'memory',
+    patchAt(chunk, position) {
+      let start = 0;
+      for (const part of parts) {
+        const from = Math.max(position, start);
+        const to = Math.min(position + chunk.length, start + part.length);
+        if (from < to) part.set(chunk.subarray(from - position, to - position), from - start);
+        start += part.length;
+      }
+    },
     sink: {
       write(chunk) {
         bytes += chunk.length;
