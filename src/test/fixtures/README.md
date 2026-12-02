@@ -16,6 +16,7 @@ device identifier is committed here (plan §13, Fixture Policy).
 | `run-with-cadence.gpx` | A running activity with time, distance, cadence, and a stationary stretch that must appear as a pace gap. |
 | `simple-route-no-time.gpx` | Coordinates and elevation but no timestamps, so the time x-axis is unavailable. |
 | `motorsport-skidpan.gpx` | **A circle driven at 20 m/s**: thirty seconds, one point a second, on a made-up 80 m radius clockwise from 40.0, -3.0, with positions and times only and no sport stated, so the viewer's *Sport* choice turns derived G on. Lateral G is 20² / 80 / 9.80665 = 0.51 g to the right (`AV-1301`). |
+| `motorsport-laps.gpx` | **A circle driven for three laps**: an 80 m radius clockwise at 10 Hz (`make-lap-fixtures.mjs`), a quarter lap in to the north point (an out lap), laps of 25.133 s, 23.936 s and 26.178 s over it, and a quarter lap out (an in lap), so a start/finish line drawn from the centre of the circle up across the north point times them (`AV-1303`). |
 | `no-location.gpx` | Track points with elevation and time but no coordinates (an indoor session). |
 | `no-points.gpx` | Valid GPX with an empty track segment. |
 | `malformed.gpx` | Unclosed tag; must fail as `invalid_gpx_xml`. |

@@ -2061,3 +2061,72 @@ test('stops a large log in the middle of its read, back to an empty viewer (AV-1
   await page.getByText(/parser note/).click();
   await expect(page.getByText(/more than the 250,000 points the viewer keeps/)).toBeVisible();
 });
+
+/** Two presses on the map: the first from the circle's centre, the second `dx`, `dy` pixels away. */
+async function drawLineFromCentre(page: Page, dx: number, dy: number): Promise<void> {
+  const canvas = page.locator('.maplibregl-canvas');
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.click(cx, cy);
+  await page.mouse.click(cx + dx, cy + dy);
+}
+
+test('draws a start/finish line on the map over three laps and reads the lap list (AV-1303)', async ({ page }) => {
+  await useRouteOnlyBasemap(page);
+  await loadFixture(page, 'motorsport-laps.gpx');
+  const timing = page.getByRole('region', { name: 'Lap timing' });
+  await expect(timing.getByText(/Draw a start\/finish line across the track/)).toBeVisible();
+  await expect(page.locator('.maplibregl-canvas')).toBeVisible();
+
+  // The circle is centred in the map, so a line from the centre straight up crosses it once, at its north point.
+  await timing.getByRole('button', { name: 'Draw start/finish line' }).click();
+  await expect(timing.getByRole('status')).toContainText('first end');
+  await page.locator('.maplibregl-canvas').scrollIntoViewIfNeeded();
+  expect(await page.locator('.maplibregl-canvas-container').evaluate((el) => (el as HTMLElement).style.cursor)).toBe('crosshair');
+  const box = (await page.locator('.maplibregl-canvas').boundingBox())!;
+  const reach = Math.min(box.width, box.height) / 2 - 8;
+  await drawLineFromCentre(page, 0, -reach);
+
+  const rows = timing.getByRole('table').getByRole('row');
+  await expect(rows).toHaveCount(6);
+  await expect(rows.nth(1)).toContainText('Out lap');
+  await expect(rows.nth(1)).toContainText('Not timed');
+  await expect(rows.nth(2)).toContainText(/Lap 1\s*0:25\.1\d\d/);
+  await expect(rows.nth(3)).toContainText(/Lap 2\s*0:23\.9\d\d \(best\)/);
+  await expect(rows.nth(4)).toContainText(/Lap 3\s*0:26\.[12]\d\d/);
+  await expect(rows.nth(5)).toContainText('In lap');
+  await expect(timing).toContainText('Times are good to ±0.05 s at 10 Hz');
+  expect(await page.locator('.maplibregl-canvas-container').evaluate((el) => (el as HTMLElement).style.cursor)).toBe('');
+
+  // A sector line from the centre due east splits each lap at its quarter point.
+  await timing.getByRole('button', { name: 'Add a sector line' }).click();
+  await drawLineFromCentre(page, reach, 0);
+  await expect(timing.getByRole('columnheader', { name: 'Sector 2' })).toBeVisible();
+  await expect(timing.getByRole('row', { name: /Theoretical best/ })).toBeVisible();
+  await expect(timing.getByRole('textbox', { name: 'Sector line 1, end B longitude' })).toBeVisible();
+
+  // Picking a lap out, as file laps are.
+  await timing.getByRole('button', { name: 'Highlight lap 2' }).click();
+  await expect(timing.getByRole('button', { name: 'Highlight lap 2' })).toHaveAttribute('aria-pressed', 'true');
+
+  // Escape puts the pen down.
+  await timing.getByRole('button', { name: 'Add a sector line' }).click();
+  await timing.getByRole('button', { name: 'Place at the map’s centre' }).click();
+  await expect(timing.getByRole('status')).toContainText('second end');
+  await page.keyboard.press('Escape');
+  await expect(timing.getByRole('status')).toHaveCount(0);
+
+  // The lines are kept on this device and offered again for the same place.
+  await expect(timing.getByRole('list', { name: 'Saved lines' })).toContainText('1 sector line');
+  await page.reload();
+  await loadFixture(page, 'motorsport-laps.gpx');
+  const again = page.getByRole('region', { name: 'Lap timing' });
+  await expect(again.getByText('Use the lines saved for this place?')).toBeVisible();
+  await again.getByRole('button', { name: 'Use', exact: true }).click();
+  await expect(again.getByRole('table').getByRole('row').nth(3)).toContainText(/Lap 2\s*0:23\.9\d\d/);
+  await again.getByRole('button', { name: /Remove saved lines near/ }).click();
+  await expect(again.getByRole('list', { name: 'Saved lines' })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('opentrack.timingLines.v1'))).toBe('[]');
+});

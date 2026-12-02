@@ -53,6 +53,14 @@ export function PrivacyPage() {
               file&rsquo;s name. The latest 50 are kept, and <em>Forget</em> in the step removes one.
             </li>
             <li>
+              <strong>Saved timing lines:</strong> when you draw lap timing lines on the map, they
+              are kept in the browser&rsquo;s local storage with the place they mark (the
+              coordinates of each line&rsquo;s ends, nothing from the file), so they can be offered
+              again when a route crosses the same start line. The latest 20 sets are kept, and{' '}
+              <em>Remove</em> in <em>Saved lines</em> deletes one. They are never put in a file or
+              sent anywhere.
+            </li>
+            <li>
               <strong>Fonts you choose to keep:</strong> only if you turn on <em>Keep loaded fonts
               in this browser</em> (off by default), in the browser&rsquo;s IndexedDB. Each can be
               removed from the font list.

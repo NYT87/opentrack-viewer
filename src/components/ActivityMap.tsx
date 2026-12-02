@@ -25,6 +25,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 // chunk instead of the initial CSS bundle.
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection, LineString, Point } from 'geojson';
+import type { LatLon } from '../domain/laps/gates';
 import type { RouteGeometry, RouteLineProperties } from '../domain/geojson';
 
 setWorkerUrl(maplibreWorkerUrl);
@@ -45,6 +46,16 @@ const LAP_SOURCE = 'activity-lap';
 const LAP_LAYER = 'activity-lap-line';
 const EDIT_POINT_SOURCE = 'draft-points';
 const EDIT_POINT_LAYER = 'draft-point';
+const TIMING_SOURCE = 'timing-lines';
+const TIMING_LINE_LAYER = 'timing-lines-line';
+const TIMING_END_LAYER = 'timing-lines-end';
+
+/**
+ * AV-1303. The reader's timing lines (a line each) and the first end of one being drawn (a point),
+ * each with its role, so a start/finish or finish line and a sector line are drawn apart.
+ */
+export type TimingLineCollection = FeatureCollection<LineString | Point, { role: 'start' | 'finish' | 'sector' | 'pending' }>;
+const EMPTY_TIMING: TimingLineCollection = { type: 'FeatureCollection', features: [] };
 
 /** An empty collection, for a map with no editable points. */
 const EMPTY_POINTS: FeatureCollection<Point, EditPointProperties> = {
@@ -193,6 +204,12 @@ export interface ActivityMapProps {
    * takes — with the place pressed. How the page adds a point by clicking.
    */
   onMapClick?: (place: { lat: number; lon: number }) => void;
+  /** AV-1303. Timing lines drawn over the route. */
+  timingLines?: TimingLineCollection;
+  /** AV-1303. True while a line is being drawn: the cursor is a crosshair. */
+  drawing?: boolean;
+  /** AV-1303. Where the map's centre is, when the camera stops, for placing a line's end with the keyboard. */
+  onCenterChange?: (center: LatLon) => void;
   /**
    * When given, the camera is fitted to the route only when this value
    * changes, not on every change to the route: a track being edited point by
@@ -247,6 +264,9 @@ export function ActivityMap({
   editPoints,
   onPointClick,
   onMapClick,
+  timingLines,
+  drawing,
+  onCenterChange,
   fitKey,
   description,
   units = 'metric',
@@ -263,6 +283,7 @@ export function ActivityMap({
   const lapRouteRef = useRef(lapRoute);
   const markerRef = useRef(marker);
   const editPointsRef = useRef(editPoints);
+  const timingLinesRef = useRef(timingLines);
   const unitsRef = useRef(units);
   const scaleRef = useRef<ScaleControl | null>(null);
   // Ends are the viewer's; Route Builder's handles already mark every point.
@@ -283,9 +304,10 @@ export function ActivityMap({
     lapRouteRef.current = lapRoute;
     markerRef.current = marker;
     editPointsRef.current = editPoints;
+    timingLinesRef.current = timingLines;
     endsRef.current = ends;
     unitsRef.current = units;
-  }, [route, focusRoute, lapRoute, marker, editPoints, ends, units]);
+  }, [route, focusRoute, lapRoute, marker, editPoints, timingLines, ends, units]);
 
   // The scale follows the unit setting.
   useEffect(() => {
@@ -468,6 +490,29 @@ export function ActivityMap({
           },
         });
       }
+      if (!map.getSource(TIMING_SOURCE)) {
+        map.addSource(TIMING_SOURCE, { type: 'geojson', data: timingLinesRef.current ?? EMPTY_TIMING });
+        // Start and finish lines in white over a dark casing, sector lines in teal: told apart in the
+        // list beside the map, which names each, so colour is not the only cue.
+        map.addLayer({
+          id: TIMING_LINE_LAYER,
+          type: 'line',
+          source: TIMING_SOURCE,
+          filter: ['==', ['geometry-type'], 'LineString'],
+          paint: {
+            'line-color': ['case', ['==', ['get', 'role'], 'sector'], '#2ec4b6', '#ffffff'],
+            'line-width': 4,
+            'line-dasharray': [2, 1],
+          },
+        });
+        map.addLayer({
+          id: TIMING_END_LAYER,
+          type: 'circle',
+          source: TIMING_SOURCE,
+          filter: ['==', ['geometry-type'], 'Point'],
+          paint: { 'circle-radius': 6, 'circle-color': '#ffd166', 'circle-stroke-color': '#0b0f14', 'circle-stroke-width': 2 },
+        });
+      }
       if (!map.getSource(ENDS_SOURCE)) {
         map.addSource(ENDS_SOURCE, { type: 'geojson', data: endsRef.current });
         map.addLayer({
@@ -608,6 +653,36 @@ export function ActivityMap({
       (source as GeoJSONSource).setData(editPoints ?? EMPTY_POINTS);
     }
   }, [editPoints, isStyleReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isStyleReady) return;
+    const source = map.getSource(TIMING_SOURCE);
+    if (source && 'setData' in source) {
+      (source as GeoJSONSource).setData(timingLines ?? EMPTY_TIMING);
+    }
+  }, [timingLines, isStyleReady]);
+
+  // AV-1303. A crosshair while a line is being drawn.
+  useEffect(() => {
+    const container = mapRef.current?.getCanvasContainer?.();
+    if (container) container.style.cursor = drawing ? 'crosshair' : '';
+  }, [drawing, isStyleReady]);
+
+  // AV-1303. The centre, whenever the camera settles (and once the map is up).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isStyleReady || !onCenterChange) return;
+    const report = () => {
+      const center = map.getCenter();
+      onCenterChange({ lat: center.lat, lon: wrapLongitude(center.lng) });
+    };
+    report();
+    map.on('moveend', report);
+    return () => {
+      map.off('moveend', report);
+    };
+  }, [isStyleReady, onCenterChange]);
 
   useEffect(() => {
     const map = mapRef.current;
