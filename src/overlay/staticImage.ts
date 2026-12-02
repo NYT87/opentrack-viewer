@@ -304,6 +304,17 @@ export function describeStillComponent(component: OverlayComponent): string {
       return 'Compass';
     case 'splits':
       return 'Splits';
+    // AV-1304. The same: named for the warning a still gives when it leaves them out.
+    case 'steering':
+      return 'Steering wheel';
+    case 'gForce':
+      return 'G-force plot';
+    case 'lapTimer':
+      return 'Lap timer';
+    case 'sectorTimes':
+      return 'Sector times';
+    case 'lapDelta':
+      return 'Delta bar';
     case 'label': {
       const first = (component.content ?? '').split('\n')[0]!.trim();
       return first ? `Text: ${first.length > 24 ? `${first.slice(0, 23)}…` : first}` : 'Text';

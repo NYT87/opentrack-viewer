@@ -1,3 +1,4 @@
+import { useOverlayLapSource } from './useOverlayLapSource';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl';
@@ -141,9 +142,10 @@ export function MapVideoPreview({
   const overlayImages = useTemplateImages(overlayComponents, settings.output).images;
   // AV-1031 (TD-103). A font that arrives draws the figures again (they are drawn in the system font until then).
   const fontsVersion = useTemplateFonts(settings.overlay ?? undefined).version;
-  const latest = useRef({ model, settings, seconds, colors, playing, onSnapshot, activity, units, photoImages, personal, overlayImages, fontsVersion });
+  const { source: laps } = useOverlayLapSource(activity);
+  const latest = useRef({ laps, model, settings, seconds, colors, playing, onSnapshot, activity, units, photoImages, personal, overlayImages, fontsVersion });
   useLayoutEffect(() => {
-    latest.current = { model, settings, seconds, colors, playing, onSnapshot, activity, units, photoImages, personal, overlayImages, fontsVersion };
+    latest.current = { laps, model, settings, seconds, colors, playing, onSnapshot, activity, units, photoImages, personal, overlayImages, fontsVersion };
   });
 
   // Make the map once; the parent makes a new component for another basemap or terrain.
@@ -201,7 +203,7 @@ export function MapVideoPreview({
     const canvas = figuresRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
-    const { model: current, settings: now, activity: active, units: shown, photoImages: images, personal: owner, overlayImages: pictures, fontsVersion: fonts } = latest.current;
+    const { model: current, settings: now, activity: active, units: shown, photoImages: images, personal: owner, overlayImages: pictures, fontsVersion: fonts, laps: lapSource } = latest.current;
     const ratio = window.devicePixelRatio || 1;
     const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
     const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
@@ -209,12 +211,12 @@ export function MapVideoPreview({
       canvas.width = width;
       canvas.height = height;
     }
-    const key = [current, now.overlay, now.summaryCard.enabled, now.terrain, now.basemap.source, active, shown, images, owner, pictures, fonts, width, height];
+    const key = [lapSource, current, now.overlay, now.summaryCard.enabled, now.terrain, now.basemap.source, active, shown, images, owner, pictures, fonts, width, height];
     const cached = figuresCache.current;
     const figures =
       cached && cached.key.every((value, i) => value === key[i])
         ? cached.figures
-        : createMapVideoFigures({ activity: active, model: current, settings: now, units: shown, width, height, photoImages: images, personal: owner, images: pictures, frameWidth: now.output.width });
+        : createMapVideoFigures({ activity: active, model: current, settings: now, units: shown, laps: lapSource, width, height, photoImages: images, personal: owner, images: pictures, frameWidth: now.output.width });
     figuresCache.current = { key, figures };
     ctx.clearRect(0, 0, width, height);
     figures.drawFrame(ctx, at);

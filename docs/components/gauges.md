@@ -9,6 +9,7 @@ Section `gauge` (`GaugeProps`): everything a [figure](figures.md) has (`source` 
 | --- | --- | --- | --- |
 | `range` | stored unit | never | The bounds the reader set: `min` and `max`, in the stored unit of `value`. `min` is below `max`. |
 | `fraction` | 0..1 | every frame | Where `value` falls in `range`: 0 at or below `min`, 1 at or above `max`. Already clamped. |
+| `bar` | | never | AV-1304. `orientation` (`horizontal` or `vertical`) and `showValue`: present only when the reader made the bar stand up (a pedal bar) or took its value off. Absent is a horizontal bar with the value. A vertical bar fills upwards from its foot. |
 
 Draw the track from `fraction`; do not recompute it from `value` and `range`, which would disagree with
 the built-ins where the value is smoothed or clamped. A gauge with no range is given as a

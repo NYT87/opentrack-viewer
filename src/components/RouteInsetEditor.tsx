@@ -162,6 +162,27 @@ export function RouteInsetEditor({
         onCommit={(value) => withInset({ lineWidth: Math.min(ROUTE_INSET_LINE_WIDTH.max, Math.max(ROUTE_INSET_LINE_WIDTH.min, value / 100)) })}
       />
 
+      <label className="overlay-controls__choice">
+        <input
+          type="checkbox"
+          checked={setting.gates === true}
+          onChange={(event) =>
+            onChange((current) => {
+              const next = { ...routeInsetOf(current.routeInset) };
+              if (event.target.checked) next.gates = true;
+              else delete next.gates;
+              return { ...current, routeInset: next };
+            })
+          }
+        />
+        <span>Mark the timing lines</span>
+      </label>
+      <p className="overlay-controls__hint">
+        {trimmed
+          ? 'The start/finish and sector lines the laps are timed by are not drawn while a privacy trim is set: a line would show where the hidden start is.'
+          : 'The start/finish and sector lines the laps are timed by, drawn across the route. The file’s own laps have no lines to draw.'}
+      </p>
+
       {!host && (
         <fieldset className="overlay-controls__group route-inset__map">
           <legend>Map</legend>

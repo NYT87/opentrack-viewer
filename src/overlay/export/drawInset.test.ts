@@ -4,6 +4,8 @@ import { DEFAULT_ROUTE_INSET, OPENFREEMAP_CREDIT, parseRouteInsetSetting, type O
 import { DEFAULT_OVERLAY_STYLE, OVERLAY_TEMPLATE_VERSION, type OverlayComponent, type OverlayTemplate } from '../template';
 import { buildOverlayTimeline } from '../timeline';
 import { createOverlayRenderer, type OverlayContext2D } from './drawOverlay';
+import { MOTORSPORT_LINES, motorsportRun } from '../../test/helpers/lapRoute';
+import type { OverlayLapSource } from '../laps';
 
 /**
  * AV-1023 (TD-092). What the renderer draws for a route inset that follows, is round, has a trail,
@@ -294,5 +296,35 @@ describe('a route inset under the privacy trim (AV-1022, TD-091)', () => {
     const { ctx, calls } = recorder();
     renderer.drawFrame(ctx, 20);
     expect(calls.some((call) => call.op === 'stroke')).toBe(true);
+  });
+});
+
+describe('a route inset that marks the timing lines (AV-1304, TD-112)', () => {
+  const ride = motorsportRun();
+  const span = (ride.points.at(-1)!.time!.getTime() - ride.points[0]!.time!.getTime()) / 1000;
+  const lines: OverlayLapSource = { kind: 'lines', lines: { ...MOTORSPORT_LINES } };
+  const frameOf = (setting: object, options: { laps?: OverlayLapSource; trim?: OverlayTemplate['privacyTrim'] } = {}) => {
+    const timeline = buildOverlayTimeline(ride, { video: { durationSeconds: span }, laps: options.laps });
+    const template = templateOf(insetComponent(parsed(setting)), options.trim);
+    const rec = recorder();
+    createOverlayRenderer({ template, timeline, activity: ride, units: 'metric', ...T }).drawFrame(rec.ctx, span / 2);
+    return strokes(rec.calls);
+  };
+  // What only a timing line draws: a sector's faded stroke, and the start's black under its white.
+  const marks = (setting: object, options: Parameters<typeof frameOf>[1]) => {
+    const list = frameOf(setting, options);
+    return { sectors: list.filter((each) => each.alpha === 0.55).length, starts: list.filter((each) => each.stroke === '#000000').length };
+  };
+
+  it('draws the start line across the route in white over black, and each sector line fainter, only when asked', () => {
+    expect(marks({ gates: true }, { laps: lines })).toEqual({ sectors: 1, starts: 1 });
+    expect(marks({}, { laps: lines })).toEqual({ sectors: 0, starts: 0 });
+  });
+
+  it('marks nothing for the file’s laps, a run with no laps or a privacy trim, which cuts the drawing', () => {
+    const none = { sectors: 0, starts: 0 };
+    expect(marks({ gates: true }, { laps: { kind: 'file' } })).toEqual(none);
+    expect(marks({ gates: true }, {})).toEqual(none);
+    expect(marks({ gates: true }, { laps: lines, trim: { start: 0.1, end: 0 } })).toEqual(none);
   });
 });

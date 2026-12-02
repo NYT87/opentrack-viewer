@@ -8,6 +8,8 @@ import {
   type InsetMoment,
   type InsetRoute,
 } from '../insetCamera';
+import { wrapLonDelta } from '../../domain/laps/gates';
+import type { TimingLines } from '../../domain/laps/timing';
 import { insetMapCredit } from '../routeInset';
 import type { ResolvedOverlayComponent } from '../template';
 import type { OverlayContext2D } from './drawOverlay';
@@ -124,6 +126,48 @@ export function drawInset(
   }
 
   if (shown) drawCredit(ctx, model, setting.map.provider, em);
+}
+
+/**
+ * AV-1304 (TD-112). The timing lines the laps were timed by, drawn across the route in the inset's own projection:
+ * the start/finish line (and the finish line of a point to point run) as alternating white and black, so it reads on
+ * any map, and the sector lines in a lighter tone (the line's colour, faded). A line is as long as the reader drew
+ * it; the second end is placed beside the first, so a line over the antimeridian is short.
+ */
+export function drawInsetGates(ctx: OverlayContext2D, model: InsetComponentModel, ready: Ready, moment: InsetMoment, lines: TimingLines): void {
+  const { frame, setting } = model;
+  const projection = createInsetProjection(moment.camera, frame.w, frame.h, model.scale);
+  const side = Math.min(frame.w, frame.h);
+  const width = Math.max(1.5, setting.lineWidth * side * 0.8);
+  const across = (gate: { a: { lat: number; lon: number }; b: { lat: number; lon: number } }) => {
+    const [ax, ay] = projection.project(gate.a.lon, gate.a.lat);
+    const [bx, by] = projection.project(gate.a.lon + wrapLonDelta(gate.b.lon - gate.a.lon), gate.b.lat);
+    ctx.beginPath();
+    ctx.moveTo(frame.x + ax, frame.y + ay);
+    ctx.lineTo(frame.x + bx, frame.y + by);
+  };
+  ctx.lineCap = 'butt';
+  ctx.lineWidth = width;
+  const sectors = lines.sectors;
+  ctx.strokeStyle = setting.lineColor ?? ready.style.textColor;
+  ctx.globalAlpha = 0.55;
+  for (const gate of sectors) {
+    across(gate);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  for (const gate of [lines.start, lines.mode === 'pointToPoint' ? lines.finish : undefined]) {
+    if (!gate) continue;
+    across(gate);
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = width * 1.4;
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = width;
+    ctx.setLineDash?.([width * 1.5, width * 1.5]);
+    ctx.stroke();
+    ctx.setLineDash?.([]);
+  }
 }
 
 /** The border, drawn last and over everything, on the shape's own edge. */

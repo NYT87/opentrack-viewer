@@ -144,6 +144,10 @@ const NON_NEGATIVE = new Set<string>([
   'metric:climbDistanceLeft',
   'metric:climbHeightLeft',
   'metric:heading',
+  // AV-1304. An engine does not run backwards, and a pedal and a brake have no negative travel.
+  'metric:engineRpm',
+  'metric:throttle',
+  'metric:brakePressure',
   // AV-1025. Totals, rates of a total and times so far do not go below zero; a vertical speed and an elevation may.
   'metric:maxSpeed',
   'metric:maxHeartRate',

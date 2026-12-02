@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PREDEFINED_ENTRIES,
   START_LAYOUTS,
+  componentsFromMotorsportLayout,
   componentsFromSportLayout,
   predefinedAvailability,
   predefinedEntry,
@@ -11,6 +12,7 @@ import { parseOverlayTemplate, serializeOverlayTemplate, type OverlayComponent, 
 import { buildOverlayTimeline } from './timeline';
 import { extractRoute } from './routeImage';
 import { makeActivity } from '../test/helpers/activity';
+import { MOTORSPORT_LINES, motorsportRun } from '../test/helpers/lapRoute';
 import type { Activity, ActivityPoint } from '../domain/activity';
 
 const T0 = Date.parse('2026-09-24T08:00:00Z');
@@ -54,7 +56,7 @@ describe('the registry of predefined components (AV-1016)', () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const entry of PREDEFINED_ENTRIES) {
       expect(entry.id.startsWith(`${entry.sport}.`)).toBe(true);
-      expect(['cycling', 'running', 'any']).toContain(entry.sport);
+      expect(['cycling', 'running', 'motorsport', 'any']).toContain(entry.sport);
       // Something to say when the activity cannot supply it, unless it needs nothing.
       if (entry.needs.length > 0) expect(entry.missing).not.toBe('');
     }
@@ -106,7 +108,8 @@ describe('the registry of predefined components (AV-1016)', () => {
     const activity = full();
     const timeline = timelineOf(activity);
     for (const size of SIZES) {
-      for (const entry of PREDEFINED_ENTRIES) {
+      // AV-1304. The motorsport entries are built from a log's own channels, in motorsport.test.ts.
+      for (const entry of PREDEFINED_ENTRIES.filter((each) => each.sport !== 'motorsport')) {
         expect(predefinedAvailability(entry, timeline), entry.id).toBe(true);
         const built = entry.build(canvasTemplate([]), size, timeline);
         expect(built.length, entry.id).toBeGreaterThan(0);
@@ -294,7 +297,7 @@ describe('a starting layout per sport (AV-1016)', () => {
     components.map((component) => (component.source?.kind === 'metric' ? component.source.metric : component.type));
 
   it('is offered beside the three templates', () => {
-    expect(START_LAYOUTS.map((layout) => layout.name)).toEqual(['Compact HUD', 'Route inset', 'Metric strip', 'Cycling', 'Running']);
+    expect(START_LAYOUTS.map((layout) => layout.name)).toEqual(['Compact HUD', 'Route inset', 'Metric strip', 'Cycling', 'Running', 'Motorsport']);
   });
 
   it('lays cycling out from the registry: speed, power 3 s, cadence, gradient, and the profile', () => {
@@ -366,5 +369,58 @@ describe('a starting layout per sport (AV-1016)', () => {
     expect(metricsOf(flat)).toEqual(['pace', 'runningCadence', 'distance']);
     // Nothing to lay out is an empty layout, not an error.
     expect(componentsFromSportLayout('running', buildOverlayTimeline(undefined), SIZES[0]!)).toEqual([]);
+  });
+});
+
+describe('the motorsport starting layout (AV-1304)', () => {
+  const lines = { kind: 'lines' as const, lines: MOTORSPORT_LINES };
+  const timelineWith = (drop: (keyof ActivityPoint)[] = [], laps = true) => buildOverlayTimeline(motorsportRun(drop), { laps: laps ? lines : undefined });
+  const ids = (components: OverlayComponent[]) => components.map((component) => component.id.replace(/-\d+$/, ''));
+
+  it('lays out the track map, lap timer, delta, tachometer, gear, G plot and the two pedal bars, from the registry', () => {
+    const components = componentsFromMotorsportLayout(timelineWith(), SIZES[0]!);
+    expect(components.map((component) => component.type).sort()).toEqual(['dial', 'gForce', 'gauge', 'gauge', 'lapDelta', 'lapTimer', 'routeInset', 'text'].sort());
+    expect(componentsFromStart('motorsport', timelineWith(), SIZES[0]!)).toEqual(components);
+  });
+
+  it('keeps a place empty for what the log cannot supply, and the rest stay where they were', () => {
+    const whole = componentsFromMotorsportLayout(timelineWith(), SIZES[0]!);
+    const without = componentsFromMotorsportLayout(timelineWith(['engineRpm', 'gear']), SIZES[0]!);
+    expect(without.length).toBe(whole.length - 2);
+    for (const kept of without) expect(kept.rect, kept.id).toEqual(whole.find((each) => each.id === kept.id)!.rect);
+    expect(componentsFromMotorsportLayout(timelineWith([], false), SIZES[0]!).some((each) => each.type === 'lapTimer' || each.type === 'lapDelta')).toBe(false);
+  });
+
+  it('keeps everything inside the frame, with nothing overlapping, whatever the log has, at every shape', () => {
+    const drops: (keyof ActivityPoint)[][] = [[], ['engineRpm'], ['gear', 'throttlePercent'], ['brakeBar', 'brakeOn'], ['lateralG', 'longitudinalG'], ['engineRpm', 'gear', 'throttlePercent', 'brakeBar', 'brakeOn', 'steeringDegrees']];
+    for (const dropped of drops) {
+      for (const laps of [true, false]) {
+        const timeline = timelineWith(dropped, laps);
+        for (const size of [...SIZES, { width: 1440, height: 1080 }, { width: 1080, height: 1350 }, { width: 2560, height: 1080 }, { width: 3000, height: 1000 }, { width: 3840, height: 1000 }, { width: 1000, height: 2400 }]) {
+          const components = componentsFromMotorsportLayout(timeline, size);
+          const label = `${size.width}x${size.height} without ${dropped.join(', ') || 'nothing'}${laps ? '' : ', no laps'}`;
+          expect(new Set(ids(components)).size, label).toBe(components.length);
+          for (const { rect } of components) {
+            expect(rect.x, label).toBeGreaterThanOrEqual(0);
+            expect(rect.y, label).toBeGreaterThanOrEqual(0);
+            expect(rect.x + rect.width, label).toBeLessThanOrEqual(1 + 1e-9);
+            expect(rect.y + rect.height, label).toBeLessThanOrEqual(1 + 1e-9);
+          }
+          components.forEach((a, i) => components.slice(i + 1).forEach((b) => expect(overlaps(a.rect, b.rect), `${label}: ${a.id} / ${b.id}`).toBe(false)));
+          const template = canvasTemplate(components);
+          expect(parseOverlayTemplate(serializeOverlayTemplate(template)), label).toEqual({ ok: true, template, warnings: [] });
+        }
+      }
+    }
+  });
+
+  it('offers the lap components only where laps were timed, and the sector times only where there is a sector line', () => {
+    const entry = (id: string) => predefinedEntry(id)!;
+    expect(predefinedAvailability(entry('motorsport.lap-timer'), timelineWith())).toBe(true);
+    expect(predefinedAvailability(entry('motorsport.sector-times'), timelineWith())).toBe(true);
+    expect(predefinedAvailability(entry('motorsport.lap-timer'), timelineWith([], false))).toBe(false);
+    const noSectors = buildOverlayTimeline(motorsportRun(), { laps: { kind: 'lines', lines: { ...MOTORSPORT_LINES, sectors: [] } } });
+    expect(predefinedAvailability(entry('motorsport.lap-timer'), noSectors)).toBe(true);
+    expect(predefinedAvailability(entry('motorsport.sector-times'), noSectors)).toBe(false);
   });
 });

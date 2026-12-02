@@ -1,3 +1,4 @@
+import type { OverlayLapSource } from '../laps';
 import { removeArchive, removeStaleArchives } from './archiveSink';
 import { ownArchive } from './archiveOwnership';
 import { OverlayExportError } from './errors';
@@ -73,6 +74,8 @@ interface InsetSource {
   videoStart?: Date;
   videoWarp?: VideoTimeWarp;
   offsetSeconds: number;
+  /** AV-1304 (TD-112). The laps the lap components are timed by; plain data, so the worker times them as the page does. */
+  laps?: OverlayLapSource;
 }
 
 /** The page's maps for a template that has a basemap behind a route inset; `undefined` (and no round trips) for one that has none. */
@@ -82,6 +85,7 @@ function openInsetBridge(request: InsetSource, deps: ExportClientDeps): InsetBri
   const timeline = buildOverlayTimeline(request.activity, {
     video: videoClockOf(request),
     offsetSeconds: request.offsetSeconds,
+    laps: request.laps,
   });
   const session = (deps.createInsets ?? createInsetMaps)({
     template: request.template,

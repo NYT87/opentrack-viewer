@@ -43,9 +43,12 @@ export function drawLabelValue(ctx: OverlayContext2D, ready: Ready, layout: Figu
     ctx.globalAlpha = 1;
     y += layout.labelAdvance;
   }
-  ctx.fillStyle = at.valueColor ?? ready.style.textColor;
-  ctx.font = layout.valueFont;
-  ctx.fillText(ready.text ?? '', at.x, y, Math.max(1, at.maxWidth));
+  // AV-1304. A component with a label and no value (the G plot) draws no empty line.
+  if (ready.text) {
+    ctx.fillStyle = at.valueColor ?? ready.style.textColor;
+    ctx.font = layout.valueFont;
+    ctx.fillText(ready.text, at.x, y, Math.max(1, at.maxWidth));
+  }
   if (shadow) {
     ctx.shadowColor = 'transparent';
     ctx.shadowBlur = 0;

@@ -7,6 +7,22 @@ import { chartLabels, chartMoment, chartSeriesOf, chartView } from './chart';
 import { DEFAULT_DIAL, dialTicks } from './dial';
 import { DEFAULT_GRADIENT, gradientBand, gradientGlyph } from './gradient';
 import { DEFAULT_COMPASS } from './compass';
+import { rangeFraction } from './dial';
+import {
+  DEFAULT_G_FORCE,
+  DEFAULT_LAP_DELTA,
+  DEFAULT_LAP_TIMER,
+  DEFAULT_SECTOR_TIMES,
+  DEFAULT_STEERING,
+  deltaFraction,
+  gPlotPoint,
+  gRings,
+  isShiftLit,
+  sectorVerdict,
+  wheelAngle,
+  type SectorVerdict,
+} from './motorsport';
+import { formatLapDelta } from '../domain/units';
 import { cardinalLetters, normalizeDegrees } from './derivedSeries';
 import { projectRoute } from './routeProjection';
 import { keptRoute, markerVisible, sampleActivityMs, type PrivacyTrim } from './privacyTrim';
@@ -271,6 +287,11 @@ export interface GaugeProps extends Omit<FigureProps, 'section'> {
   range: { min: number; max: number };
   /** Where `value` falls in `range`, 0..1, clamped: 0 at or below `min`, 1 at or above `max`. */
   fraction: number;
+  /**
+   * AV-1304 (TD-112). A bar gauge's way up and whether it writes its value: present only when the reader changed either
+   * (a vertical pedal bar, or a bar with no value). Absent is a horizontal bar with the value, as a gauge always was.
+   */
+  bar?: { orientation: 'horizontal' | 'vertical'; showValue: boolean };
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +428,11 @@ export interface DialProps extends Omit<GaugeProps, 'section'> {
   trackColor: string;
   fillColor: string;
   needleColor: string;
+  /** AV-1304 (TD-112). A red zone: from this value (the STORED unit) to the end of the range; `redFromFraction` is where that is on the arc, 0..1. Absent when the dial has none. */
+  redFrom?: number;
+  redFromFraction?: number;
+  /** AV-1304. A shift light: the value it lights at (the STORED unit), its colour `#rrggbb`, and whether it is lit now (`value` at or past `at`). Absent when the dial has none. */
+  shiftLight?: { at: number; color: string; lit: boolean };
 }
 
 /**
@@ -552,7 +578,136 @@ export interface SplitsProps extends ContractMoment {
   figure?: OverlayFigureSetting;
 }
 
-export type ContractProps = FigureProps | GaugeProps | RouteProps | WholeActivityProps | ZoneProps | DialProps | ChartProps | GradientProps | HeadingProps | SplitsProps;
+// ---------------------------------------------------------------------------
+// Section: motorsport
+
+/**
+ * AV-1304 (TD-112). A steering wheel: the steering angle, and where the wheel is turned to. Positive is to the
+ * right. The angle held at the lock is already worked out.
+ */
+export interface SteeringProps extends ContractMoment {
+  section: 'steering';
+  /** The steering angle in degrees, positive to the right. The trailing mean when `smoothingWindowSeconds` is present. */
+  value: number;
+  label: string;
+  /** `value` formatted for reading ("12° R", "8° L", "0°"). Draw this. */
+  text: string;
+  /** Where the wheel is turned to, in degrees clockwise from straight: `value` held to the lock (540 degrees either way). */
+  wheelAngleDegrees: number;
+  /** Whether the reader asked for the angle to be written. */
+  showAngle: boolean;
+  /** `#rrggbb`. */
+  wheelColor: string;
+  /** Seconds, above 0 and up to 30. Present only when `value` is a trailing mean over that window. */
+  smoothingWindowSeconds?: number;
+  figure?: OverlayFigureSetting;
+}
+
+/**
+ * AV-1304 (TD-112). The G-force plot: a friction circle. Lateral G is across (positive to the right) and
+ * longitudinal G up (positive forwards, so braking is down). Props change on every frame.
+ */
+export interface GForceProps extends ContractMoment {
+  section: 'gForce';
+  label: string;
+  /** The G now, in g (the trailing means when `smoothingWindowSeconds` is present). */
+  lateral: number;
+  longitudinal: number;
+  /** True when either was derived from speed and heading rather than recorded (TD-109): the plot says "derived". */
+  derived: boolean;
+  /** The reader's range in g (1 to 5): the outer ring. Rings are every half a g up to it. */
+  rangeG: number;
+  /** The rings' radii as shares of the plot's radius, ascending; the last is 1. */
+  rings: number[];
+  /** Where the point is on the plot, as shares of its radius (x right, y up), held on the outer ring beyond the range. */
+  point: { x: number; y: number };
+  /** The seconds of trail the reader asked for, 0 to 10. */
+  trailSeconds: number;
+  /** The trail, oldest first, every 0.25 s back from now, as the same shares; it ends where a moment has no value. Empty for no trail. */
+  trail: { x: number; y: number }[];
+  /** `#rrggbb`. */
+  ringColor: string;
+  pointColor: string;
+  /** Seconds, above 0 and up to 30. Present only when the values are trailing means over that window. */
+  smoothingWindowSeconds?: number;
+  figure?: OverlayFigureSetting;
+}
+
+/** AV-1304. The laps at a moment, as the lap components are given them: which lap, and how long it has run. */
+interface LapMomentProps extends ContractMoment {
+  label: string;
+  /** `lap` (a circuit), `run` (point to point), or `out` and `in`: before the first line crossing and after the last, never timed. */
+  lapKind: 'lap' | 'run' | 'out' | 'in';
+  /** The timed lap's number from 1; absent for an out or in lap. */
+  lapNumber?: number;
+  /** Seconds since the lap began. */
+  lapSeconds: number;
+  figure?: OverlayFigureSetting;
+}
+
+/**
+ * AV-1304 (TD-112). The lap timer: the current lap's number and the time it has run, the last lap and the best lap
+ * so far (the best of the laps that finished before this one). An out or an in lap is drawn as the words and nothing
+ * else.
+ */
+export interface LapTimerProps extends LapMomentProps {
+  section: 'lapTimer';
+  /** Seconds. The last lap that finished; absent before one has. */
+  lastSeconds?: number;
+  /** Seconds. The best lap that finished; absent before one has. */
+  bestSeconds?: number;
+  /** What the reader asked to be shown. */
+  showLast: boolean;
+  showBest: boolean;
+}
+
+/** AV-1304. A sector of the current lap that has finished. */
+export interface SectorProps {
+  /** From 1. */
+  number: number;
+  seconds: number;
+  /** The best this sector took in the laps before this one; absent on the first timed lap. */
+  bestSeconds?: number;
+  /** Against `bestSeconds`, by the hundredth of a second: absent without a best. */
+  verdict?: SectorVerdict;
+}
+
+/** AV-1304 (TD-112). The sector times: the current lap's finished sectors, each against the best of that sector so far. */
+export interface SectorTimesProps extends LapMomentProps {
+  section: 'sectorTimes';
+  /** How many sectors a lap has (the sector lines plus one). */
+  sectorCount: number;
+  /** The sectors finished so far in this lap, in order; empty at the lap's start. */
+  sectors: SectorProps[];
+  /** `#rrggbb`: the colour of a faster sector, and of a slower one. A `same` sector, or one with no best, is `style.textColor`. */
+  fasterColor: string;
+  slowerColor: string;
+}
+
+/**
+ * AV-1304 (TD-112). The delta bar: the predictive gap to the best lap so far (`predictiveDelta`, TD-111). Not given
+ * on the first timed lap, an out or an in lap, or a lap with a gap in it.
+ */
+export interface LapDeltaProps extends LapMomentProps {
+  section: 'lapDelta';
+  /** Seconds this lap is behind (positive) or ahead of (negative) the best lap so far at the same distance. */
+  gapSeconds: number;
+  /** `gapSeconds` written to the hundredth with its sign ("+0.42", "−0.42"). Draw this. */
+  text: string;
+  /** Seconds. The lap time the gap predicts: the best lap plus the gap. */
+  predictedSeconds: number;
+  /** The seconds the bar's half runs to (0.5 to 10). */
+  rangeSeconds: number;
+  /** How far the bar runs from its centre, -1 to 1: `gapSeconds` over `rangeSeconds`, held at the ends. Negative (ahead) is to the left. */
+  fraction: number;
+  /** Whether the reader asked for the predicted time to be written. */
+  showPredicted: boolean;
+  /** `#rrggbb`: the colour when ahead, and when behind. A gap that rounds to nothing is `style.textColor`. */
+  aheadColor: string;
+  behindColor: string;
+}
+
+export type ContractProps = FigureProps | GaugeProps | RouteProps | WholeActivityProps | ZoneProps | DialProps | ChartProps | GradientProps | HeadingProps | SplitsProps | SteeringProps | GForceProps | LapTimerProps | SectorTimesProps | LapDeltaProps;
 export type ContractSection = ContractProps['section'];
 
 // ---------------------------------------------------------------------------
@@ -615,6 +770,17 @@ export function contractSectionOf(component: OverlayComponent): ContractSection 
       return 'compass';
     case 'splits':
       return 'splits';
+    // AV-1304 (TD-112).
+    case 'steering':
+      return 'steering';
+    case 'gForce':
+      return 'gForce';
+    case 'lapTimer':
+      return 'lapTimer';
+    case 'sectorTimes':
+      return 'sectorTimes';
+    case 'lapDelta':
+      return 'lapDelta';
     // AV-1030 (TD-102). A picture carries no data either: a component of your own is not given the reader's image.
     case 'shape':
     case 'image':
@@ -654,7 +820,7 @@ export function contractProps(
   sample: OverlaySample,
   timeline: OverlayTimeline,
   context: ContractContext,
-): FigureProps | GaugeProps | RouteProps | ZoneProps | DialProps | ChartProps | GradientProps | HeadingProps | SplitsProps {
+): FigureProps | GaugeProps | RouteProps | ZoneProps | DialProps | ChartProps | GradientProps | HeadingProps | SplitsProps | SteeringProps | GForceProps | LapTimerProps | SectorTimesProps | LapDeltaProps {
   const { component, style } = ready;
   const { frame } = context;
   const base = {
@@ -724,7 +890,9 @@ export function contractProps(
 
   if (component.type === 'chart') return chartProps(ready, sample, timeline, context, base);
   if (component.type === 'splits') return splitsProps(ready, sample, timeline, context, base);
-  if (component.type === 'dial' || component.type === 'gradient' || component.type === 'compass') return momentProps(ready, timeline, context, base, sample);
+  if (component.type === 'gForce') return gForceProps(ready, base);
+  if (component.type === 'lapTimer' || component.type === 'sectorTimes' || component.type === 'lapDelta') return lapProps(ready, base);
+  if (component.type === 'dial' || component.type === 'gradient' || component.type === 'compass' || component.type === 'steering') return momentProps(ready, timeline, context, base, sample);
 
   // A figure or a gauge: the value is read as `resolveOverlayComponent` reads it.
   const source = component.source as OverlayDataSource;
@@ -757,7 +925,13 @@ export function contractProps(
   const elevationTotal = component.display?.ofTotal ? elevationTotalOf(source, timeline) : undefined;
   if (elevationTotal !== undefined) props.totalElevationMeters = elevationTotal;
   if (component.type === 'gauge' && component.range && ready.fraction !== undefined) {
-    return { ...props, section: 'gauge', range: { min: component.range.min, max: component.range.max }, fraction: ready.fraction };
+    return {
+      ...props,
+      section: 'gauge',
+      range: { min: component.range.min, max: component.range.max },
+      fraction: ready.fraction,
+      ...(component.bar ? { bar: { orientation: component.bar.orientation, showValue: component.bar.showValue } } : {}),
+    };
   }
   return props;
 }
@@ -858,7 +1032,7 @@ function splitsProps(ready: Ready, sample: OverlaySample, timeline: OverlayTimel
 }
 
 /** AV-1019. A dial's, a gradient indicator's or a compass' props: the value as a figure has it, and what each draws it with. */
-function momentProps(ready: Ready, timeline: OverlayTimeline, context: ContractContext, base: MomentBase, sample: OverlaySample): DialProps | GradientProps | HeadingProps {
+function momentProps(ready: Ready, timeline: OverlayTimeline, context: ContractContext, base: MomentBase, sample: OverlaySample): DialProps | GradientProps | HeadingProps | SteeringProps {
   const { component } = ready;
   const source = component.source as OverlayDataSource;
   const value = ready.value as number;
@@ -899,6 +1073,10 @@ function momentProps(ready: Ready, timeline: OverlayTimeline, context: ContractC
       needleAngleDegrees: setting.style === 'needle' ? normalizeDegrees(value) : 0,
     };
   }
+  if (component.type === 'steering') {
+    const setting = component.steering ?? DEFAULT_STEERING;
+    return { section: 'steering', ...common, wheelAngleDegrees: wheelAngle(value), showAngle: setting.angle, wheelColor: setting.wheelColor };
+  }
   const setting = component.dial ?? DEFAULT_DIAL;
   const range = ready.range as { min: number; max: number };
   const fraction = ready.fraction as number;
@@ -919,6 +1097,87 @@ function momentProps(ready: Ready, timeline: OverlayTimeline, context: ContractC
     trackColor: setting.trackColor,
     fillColor: setting.fillColor,
     needleColor: setting.needleColor,
+    ...(setting.redFrom !== undefined ? { redFrom: setting.redFrom, redFromFraction: rangeFraction(setting.redFrom, range) } : {}),
+    ...(setting.shiftLight ? { shiftLight: { at: setting.shiftLight.at, color: setting.shiftLight.color, lit: isShiftLit(value, setting.shiftLight) } } : {}),
+  };
+}
+
+/** AV-1304 (TD-112). The G plot's props: the point and the trail in g and as shares of the plot's radius, the rings and the colours. */
+function gForceProps(ready: Ready, base: MomentBase): GForceProps {
+  const { component } = ready;
+  const resolved = ready.gForce as NonNullable<Ready['gForce']>;
+  const setting = resolved.setting ?? DEFAULT_G_FORCE;
+  const windowSeconds = component.smoothing?.windowSeconds;
+  const at = (g: { lateral: number; longitudinal: number }) => gPlotPoint(g.lateral, g.longitudinal, setting.range);
+  return {
+    section: 'gForce',
+    ...base,
+    label: ready.label as string,
+    lateral: resolved.lateral,
+    longitudinal: resolved.longitudinal,
+    derived: resolved.derived,
+    rangeG: setting.range,
+    rings: gRings(setting.range),
+    point: at(resolved),
+    trailSeconds: setting.trailSeconds,
+    trail: resolved.trail.map(at),
+    ringColor: setting.ringColor,
+    pointColor: setting.pointColor,
+    ...(windowSeconds ? { smoothingWindowSeconds: Math.min(windowSeconds, SMOOTHING_LIMITS.max) } : {}),
+    ...(component.figure ? { figure: structuredClone(component.figure) } : {}),
+  };
+}
+
+/** AV-1304. The lap timer's, the sector times' or the delta bar's props: the laps at the moment as `createLapModel` gave them. */
+function lapProps(ready: Ready, base: MomentBase): LapTimerProps | SectorTimesProps | LapDeltaProps {
+  const { component } = ready;
+  const lap = ready.lap as NonNullable<Ready['lap']>;
+  const common = {
+    ...base,
+    label: ready.label as string,
+    lapKind: lap.kind,
+    ...(lap.number !== undefined ? { lapNumber: lap.number } : {}),
+    lapSeconds: lap.seconds,
+    ...(component.figure ? { figure: structuredClone(component.figure) } : {}),
+  };
+  if (component.type === 'lapTimer') {
+    const setting = component.lapTimer ?? DEFAULT_LAP_TIMER;
+    return {
+      section: 'lapTimer',
+      ...common,
+      ...(lap.lastSeconds !== undefined ? { lastSeconds: lap.lastSeconds } : {}),
+      ...(lap.bestSeconds !== undefined ? { bestSeconds: lap.bestSeconds } : {}),
+      showLast: setting.showLast,
+      showBest: setting.showBest,
+    };
+  }
+  if (component.type === 'sectorTimes') {
+    const setting = component.sectorTimes ?? DEFAULT_SECTOR_TIMES;
+    return {
+      section: 'sectorTimes',
+      ...common,
+      sectorCount: lap.sectorCount,
+      sectors: lap.sectors.map((sector) => {
+        const verdict = sectorVerdict(sector.seconds, sector.bestSeconds);
+        return { number: sector.number, seconds: sector.seconds, ...(sector.bestSeconds !== undefined ? { bestSeconds: sector.bestSeconds } : {}), ...(verdict ? { verdict } : {}) };
+      }),
+      fasterColor: setting.fasterColor,
+      slowerColor: setting.slowerColor,
+    };
+  }
+  const setting = component.lapDelta ?? DEFAULT_LAP_DELTA;
+  const delta = lap.delta as NonNullable<typeof lap.delta>;
+  return {
+    section: 'lapDelta',
+    ...common,
+    gapSeconds: delta.gapSeconds,
+    text: formatLapDelta(delta.gapSeconds),
+    predictedSeconds: delta.predictedSeconds,
+    rangeSeconds: setting.range,
+    fraction: deltaFraction(delta.gapSeconds, setting.range),
+    showPredicted: setting.showPredicted,
+    aheadColor: setting.aheadColor,
+    behindColor: setting.behindColor,
   };
 }
 

@@ -5,6 +5,8 @@ import { computeDistance, elevationClimb } from '../domain/stats';
 import { findClimbs } from '../domain/climbs';
 import { zoneIndex, type ZoneTimes } from './zones';
 import type { SplitSources, SplitStreams } from './splits';
+import { createLapModel, type OverlayLapMoment, type OverlayLapSource } from './laps';
+import type { TimingLines } from '../domain/laps/timing';
 import { BRIDGE_GAP_SECONDS, DEFAULT_PAUSE_SETTINGS, isBelowPauseSpeed, isStopped, movingSteps, type PauseSettings, type PauseStep } from '../domain/pause';
 import { circularMeanDegrees, deriveGrade, deriveHeading, lerpDegrees } from './derivedSeries';
 
@@ -220,6 +222,11 @@ export interface OverlayTimelineOptions {
    * start of its own reads 0:00 there. Absent: the activity's own start.
    */
   cutStartSeconds?: number;
+  /**
+   * AV-1304 (TD-112). The laps the lap timer, the sector times and the delta bar are timed by, resolved on the page
+   * (`resolveOverlayLapSource`) and given to every timeline that draws a moment. Absent: no lap components have data.
+   */
+  laps?: OverlayLapSource;
 }
 
 export interface OverlaySensorInfo {
@@ -245,6 +252,11 @@ export interface OverlaySample {
   position?: Coordinate;
   /** 0..1 along the activity by distance, else by time. */
   progress?: number;
+  /**
+   * AV-1304 (TD-112). What the laps say at this moment: present when the timeline has laps and the sample is a whole
+   * one (not an `only` sample), and the moment is in a lap.
+   */
+  lap?: OverlayLapMoment;
 }
 
 export interface OverlayTimeline {
@@ -320,6 +332,11 @@ export interface OverlayTimeline {
    * renderer's `createSplitTimes`), which keep the splits. Absent on a timeline that cannot sample.
    */
   splitStreams?: () => SplitStreams;
+  /**
+   * AV-1304 (TD-112). The timing lines the laps were timed by, for the route inset to mark; absent for the file's own
+   * laps and for a timeline with no laps.
+   */
+  lapLines?: TimingLines;
   /**
    * TD-059. How the video was laid against the activity, so the page can say
    * so: by the camera's own clock, or at the activity's first point because
@@ -533,6 +550,9 @@ const ID_ELEVATION_LOWEST = 'metric:elevationLowest';
 const ID_ELEVATION_HIGHEST = 'metric:elevationHighest';
 const ID_STOPWATCH = 'metric:stopwatch';
 const ID_CLOCK = 'metric:clock';
+/** AV-1304. Not data sources: the availability keys of the laps, and of the sector times among them. */
+export const ID_LAPS = 'laps';
+export const ID_LAP_SECTORS = 'lapSectors';
 
 /** How far back the rate of ascent looks. */
 const VERTICAL_SPEED_SECONDS = 10;
@@ -890,6 +910,12 @@ export function buildOverlayTimeline(
     if (available.has('metric:elevation') && available.has('metric:distance')) available.add(id);
     else available.delete(id);
   }
+  // AV-1304 (TD-112). The laps, timed once: `laps` when at least one lap is timed, `lapSectors` when a lap has sector times.
+  const lapModel = options.laps ? createLapModel(activity, options.laps) : undefined;
+  if (lapModel) {
+    available.add(ID_LAPS);
+    if (lapModel.hasSectors) available.add(ID_LAP_SECTORS);
+  }
   // Pace needs speed *and* movement; elapsed needs nothing but time.
   if (!points.some(({ index }) => paceFromSpeed(finite(derived.speed[index])) !== undefined)) {
     available.delete('metric:pace');
@@ -1098,6 +1124,7 @@ export function buildOverlayTimeline(
         if (then !== undefined) values[ID_VERTICAL_SPEED] = seconds > earlier ? (now - then) / (seconds - earlier) : 0;
       }
     }
+    const lap = only === undefined ? lapModel?.momentAt(firstMs + seconds * 1000) : undefined;
     if (!narrow) {
       values[ID_STOPWATCH] = Math.max(0, seconds - cutStartActivitySeconds);
       if (!relative) values[ID_CLOCK] = startEpochSeconds + seconds;
@@ -1128,6 +1155,7 @@ export function buildOverlayTimeline(
       values,
       position,
       progress: progress === undefined ? undefined : Math.min(1, Math.max(0, progress)),
+      ...(lap ? { lap } : {}),
     };
   };
 
@@ -1333,6 +1361,7 @@ export function buildOverlayTimeline(
     zoneTimes,
     splitSources,
     splitStreams,
+    ...(lapModel?.lines ? { lapLines: lapModel.lines } : {}),
     alignment,
   };
   timeline.withCutStart = (cutStartSeconds) => {

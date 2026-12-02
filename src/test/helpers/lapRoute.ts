@@ -45,3 +45,32 @@ export function activityFromSamples(samples: TimingSample[], sport?: 'motorsport
   );
   return { ...base, id: `lap-test-${samples.length}`, metadata: { ...base.metadata, ...(sport ? { sport } : {}) }, laps };
 }
+
+/**
+ * AV-1304. Three laps of the circle by the lines `NORTH_LINE` (start) and `SOUTH_LINE` (a sector), with every motorsport
+ * channel recorded, so the overlay's lap and motorsport components all have data. Lap 2 is the quickest.
+ */
+export const MOTORSPORT_LINES = { mode: 'circuit' as const, start: NORTH_LINE, sectors: [SOUTH_LINE] };
+export function motorsportRun(drop: (keyof Activity['points'][number])[] = []): Activity {
+  const samples = circuitSamples({ speeds: [18, 22, 20] });
+  const activity = makeActivity(
+    samples.map((sample, i) => {
+      const point: Partial<Activity['points'][number]> = {
+        lat: sample.lat,
+        lon: sample.lon,
+        time: new Date(sample.time),
+        engineRpm: 4000 + 3000 * Math.abs(Math.sin(i / 40)),
+        gear: 2 + (i % 4),
+        throttlePercent: 50 + 50 * Math.sin(i / 25),
+        brakeBar: i % 50 < 10 ? 30 : 0,
+        brakeOn: i % 50 < 10,
+        steeringDegrees: 40 * Math.sin(i / 30),
+        lateralG: Math.sin(i / 30),
+        longitudinalG: 0.8 * Math.cos(i / 30),
+        };
+      for (const key of drop) delete point[key];
+      return point;
+    }),
+  );
+  return { ...activity, id: 'motorsport-run', metadata: { ...activity.metadata, sport: 'motorsport' } };
+}

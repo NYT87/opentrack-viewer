@@ -36,6 +36,11 @@ export interface OverlayRouteInsetSetting {
   /** A share of the inset's shorter side. */
   lineWidth: number;
   map: { provider: InsetMapProvider; style: string };
+  /**
+   * AV-1304 (TD-112). *Mark the timing lines*: the start/finish (and finish) line and the sector lines the overlay's
+   * laps were timed by, drawn across the route. Absent is off, as a layout from before has it.
+   */
+  gates?: boolean;
 }
 
 export const ROUTE_INSET_ZOOM = { min: 10, max: 18, default: 15 } as const;
@@ -100,6 +105,7 @@ export function parseRouteInsetSetting(raw: unknown): OverlayRouteInsetSetting {
     map: { provider, style: insetMapStyleOf(provider, map.style) },
   };
   if (typeof record.lineColor === 'string' && HEX6.test(record.lineColor)) setting.lineColor = record.lineColor.toLowerCase();
+  if (record.gates === true) setting.gates = true;
   return setting;
 }
 
@@ -125,6 +131,7 @@ export function isPlainInset(setting: OverlayRouteInsetSetting | undefined): boo
     setting.ahead === 'shown' &&
     setting.lineColor === undefined &&
     setting.lineWidth === d.lineWidth &&
+    setting.gates !== true &&
     setting.map.provider === 'none'
   );
 }

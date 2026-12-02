@@ -1,3 +1,4 @@
+import { useOverlayLapSource } from './useOverlayLapSource';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Activity } from '../domain/activity';
 import { CleanupNote } from './CleanupPanel';
@@ -180,7 +181,8 @@ export function MapVideoExportPanel({ activity, model, settings, units, maptiler
   const running = phase.status === 'running';
   const personal = usePersonalStore((state) => state.personal);
   const stale = phase.status === 'done' && (phase.settings !== settings || phase.model !== model || phase.personal !== personal);
-  const input = { activity, model, settings, units, maptilerKey, photoImages, personal };
+  const { source: laps } = useOverlayLapSource(activity);
+  const input = { activity, model, settings, units, maptilerKey, photoImages, personal, laps };
 
   const begin = async () => {
     if (!plan || 'problem' in plan || poster.busy) return;

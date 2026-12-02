@@ -1,5 +1,8 @@
+import { useOverlayLapSource } from '../components/useOverlayLapSource';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { OverlayControls } from '../components/OverlayControls';
+import { LAP_ORIGIN_TEXT } from '../overlay/laps';
+import { LAPS_MISSING } from '../overlay/missingData';
 import { buildOverlayTimeline } from '../overlay/timeline';
 import { componentsFromControls, pushHistory } from '../overlay/customCanvas';
 import { readPrivacyTrim } from '../overlay/privacyTrim';
@@ -79,6 +82,9 @@ function focusSlot(ref: RefObject<HTMLElement | null>) {
  * chosen here, which is also what a reload needs, since the handoff is memory
  * only (§5) and does not survive one.
  */
+/** AV-1304. The components that read laps. */
+const LAP_TYPES: readonly string[] = ['lapTimer', 'sectorTimes', 'lapDelta'];
+
 export function OverlayPage() {
   const storedSource = useOverlayStore((state) => state.source);
   // AV-1024 (TD-093). The page reads the cleaned view of the activity when the clean-up is on: the
@@ -322,13 +328,16 @@ export function OverlayPage() {
   const durationSeconds = source.video?.timing?.durationSeconds ?? media?.durationSeconds ?? 0;
   // AV-1027. One warp for the preview and both exports: the reader's speed, or the video's own.
   const videoWarp = useMemo(() => effectiveWarp(source.video?.timing, speed), [source.video?.timing, speed]);
+  // AV-1304 (TD-112). The laps the lap components time by, the same for the preview and every export.
+  const { source: laps, from: lapsFrom } = useOverlayLapSource(source.activity);
   const timeline = useMemo(
     () =>
       buildOverlayTimeline(source.activity, {
         video: { durationSeconds, start: source.video?.timing?.start, warp: videoWarp },
         offsetSeconds,
+        laps,
       }),
-    [source.activity, durationSeconds, source.video?.timing?.start, videoWarp, offsetSeconds],
+    [source.activity, durationSeconds, source.video?.timing?.start, videoWarp, offsetSeconds, laps],
   );
 
   // AV-1028 (TD-100). The template's components as set, on the canvas to move by hand. The
@@ -695,6 +704,12 @@ export function OverlayPage() {
                   ),
                 )}
               </div>
+            )}
+            {/* AV-1304 (TD-112). Where the lap timer, the sector times and the delta bar get their laps. */}
+            {source.activity && lapsFrom !== 'none' && <p className="overlay-controls__note" data-lap-origin={lapsFrom}>{LAP_ORIGIN_TEXT[lapsFrom]}.</p>}
+            {/* ... and where there are none, said for a motorsport log or a canvas that has a lap component. */}
+            {source.activity && lapsFrom === 'none' && (source.activity.metadata.sport === 'motorsport' || canvasDraft.state.components.some((item) => LAP_TYPES.includes(item.type))) && (
+              <p className="overlay-controls__note" data-lap-origin="none">{LAPS_MISSING}</p>
             )}
             {source.video && source.activity && !timeline.unavailable && !canvas && (
               <OverlayControls

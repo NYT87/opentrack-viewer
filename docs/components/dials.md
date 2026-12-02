@@ -14,6 +14,9 @@ the ticks, the pointer and the colours. The shared props are in the [README](REA
 | `trackColor` | `#rrggbb` | never | The arc's colour, and the ticks'. |
 | `fillColor` | `#rrggbb` | never | The part of the arc up to the value. |
 | `needleColor` | `#rrggbb` | never | The needle, or the marker. |
+| `redFrom` | stored unit | never | AV-1304. A red zone from this value to the end of the range (a tachometer's redline). Absent when the dial has none. |
+| `redFromFraction` | 0..1 | never | Where `redFrom` is along the arc, so the zone is drawn from there to the arc's end. Present with `redFrom`. |
+| `shiftLight` | | every frame | AV-1304. `at` (the value it lights at, in the stored unit), `color` (`#rrggbb`) and `lit` (`value` is at or past `at`). Absent when the dial has none. |
 
 The range is the reader's, or the activity's own for the figure rounded outward to a step of 1, 2 or 5 times a
 power of ten (never below zero for a figure that cannot go there); it is always given, and `min` is below `max`.

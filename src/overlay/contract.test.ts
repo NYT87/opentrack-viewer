@@ -17,7 +17,12 @@ import {
   type FigureProps,
   type GaugeProps,
   type GradientProps,
+  type GForceProps,
   type HeadingProps,
+  type LapDeltaProps,
+  type LapTimerProps,
+  type SectorTimesProps,
+  type SteeringProps,
   type RouteProps,
   type SplitsProps,
   type WholeActivityProps,
@@ -42,6 +47,12 @@ import {
 import { OVERLAY_METRIC_KEYS, buildOverlayTimeline } from './timeline';
 import { layoutStillText } from './staticImage';
 import { makeActivity } from '../test/helpers/activity';
+import { MOTORSPORT_LINES, motorsportRun } from '../test/helpers/lapRoute';
+import { draw as drawSteering } from '../../docs/components/examples/steering';
+import { draw as drawGForce } from '../../docs/components/examples/g-force';
+import { draw as drawLapTimer } from '../../docs/components/examples/lap-timer';
+import { draw as drawSectorTimes } from '../../docs/components/examples/sector-times';
+import { draw as drawLapDelta } from '../../docs/components/examples/lap-delta';
 import { draw as drawFigure } from '../../docs/components/examples/figure';
 import { draw as drawGauge } from '../../docs/components/examples/gauge';
 import { draw as drawRoute } from '../../docs/components/examples/route';
@@ -309,6 +320,19 @@ function checkValid(props: ContractProps): void {
   }
 }
 
+/** AV-1304 (TD-112). The types the motorsport run below draws; the ride has no laps, no steering and no G. */
+const MOTORSPORT_TYPES: OverlayComponentType[] = ['steering', 'gForce', 'lapTimer', 'sectorTimes', 'lapDelta'];
+const motorsportTemplate = () =>
+  templateOf([
+    component('steering', 'steering', { source: { kind: 'metric', metric: 'steering' } }),
+    component('steering-smoothed', 'steering', { source: { kind: 'metric', metric: 'steering' }, smoothing: { windowSeconds: 2 } }),
+    component('gforce', 'gForce'),
+    component('gforce-trail', 'gForce', { gForce: { range: 1.5, trailSeconds: 4, ringColor: '#112233', pointColor: '#445566' } }),
+    component('timer', 'lapTimer'),
+    component('sectors', 'sectorTimes'),
+    component('delta', 'lapDelta', { lapDelta: { range: 1, showPredicted: true, aheadColor: '#00ff00', behindColor: '#ff0000' } }),
+  ]);
+
 describe('the contract adapter (AV-1017)', () => {
   const plain = ride();
   // The file states its time zone, so a date in the activity's own zone can be drawn.
@@ -339,7 +363,7 @@ describe('the contract adapter (AV-1017)', () => {
       }
     }
     // Every type of component but the shape and the image (AV-1030, TD-102: no data either) reaches a section; a gauge is both a gauge and, with no range, a figure.
-    for (const type of OVERLAY_COMPONENT_TYPES.filter((type) => type !== 'shape' && type !== 'image' && type !== 'sensorChart')) {
+    for (const type of OVERLAY_COMPONENT_TYPES.filter((type) => type !== 'shape' && type !== 'image' && type !== 'sensorChart' && !MOTORSPORT_TYPES.includes(type))) {
       expect([...seen].some((key) => key.startsWith(`${type}:`)), type).toBe(true);
     }
     expect(seen).toContain('gauge:gauge');
@@ -1055,6 +1079,99 @@ describe('the examples in docs/components (AV-1017)', () => {
   });
 });
 
+describe('the motorsport sections (AV-1304)', () => {
+  const activity = motorsportRun();
+  const span = (activity.points.at(-1)!.time!.getTime() - activity.points[0]!.time!.getTime()) / 1000;
+  const timeline = buildOverlayTimeline(activity, { video: { durationSeconds: span }, laps: { kind: 'lines', lines: MOTORSPORT_LINES } });
+  const template = motorsportTemplate();
+  const propsAt = (id: string, t: number) =>
+    contractPropsFor(template, template.components.find((c) => c.id === id)!, timeline.sampleAt(t), timeline, context(activity));
+
+  it('gives every motorsport component valid props of its section, wherever the renderer draws it', () => {
+    const seen = new Set<string>();
+    for (const t of [0, span * 0.1, span * 0.4, span * 0.7, span * 0.95, span]) {
+      for (const item of template.components) {
+        const props = propsAt(item.id, t);
+        if (!props) continue;
+        expect(props.section).toBe(contractSectionOf(item));
+        checkValid(props);
+        seen.add(props.section);
+      }
+    }
+    for (const type of MOTORSPORT_TYPES) expect(seen, type).toContain(type);
+  });
+
+  it('turns the wheel by the angle held at the lock, with the angle written for reading', () => {
+    const wheel = propsAt('steering', span * 0.4) as SteeringProps;
+    expect(wheel.wheelAngleDegrees).toBe(wheel.value);
+    expect(wheel.text).toMatch(/°/);
+    expect(wheel.showAngle).toBe(true);
+    expect((propsAt('steering-smoothed', span * 0.4) as SteeringProps).smoothingWindowSeconds).toBe(2);
+  });
+
+  it('puts the G point on the plot with the rings every half g and a trail that ends at the point', () => {
+    const plot = propsAt('gforce', span * 0.4) as GForceProps;
+    expect(plot.rings).toEqual([0.25, 0.5, 0.75, 1]);
+    expect(Math.hypot(plot.point.x, plot.point.y)).toBeLessThanOrEqual(1 + 1e-9);
+    expect(plot.trail.length).toBeGreaterThan(1);
+    const trailed = propsAt('gforce-trail', span * 0.4) as GForceProps;
+    expect(trailed.rangeG).toBe(1.5);
+    expect(trailed.rings.at(-1)).toBe(1);
+    expect(trailed.trailSeconds).toBe(4);
+    expect(propsAt('gforce', 0.0) as GForceProps).toBeDefined();
+  });
+
+  it('writes the lap timer, the sectors and the delta from the laps, the delta only once a lap has a best', () => {
+    const early = span * 0.1;
+    expect((propsAt('timer', span * 0.02) as LapTimerProps).lapKind).toBe('out');
+    expect(propsAt('delta', early)).toBeUndefined();
+    const late = span * 0.7;
+    const timer = propsAt('timer', late) as LapTimerProps;
+    expect(timer).toMatchObject({ lapKind: 'lap', showLast: true, showBest: true });
+    expect(timer.bestSeconds).toBeGreaterThan(0);
+    const delta = propsAt('delta', late) as LapDeltaProps;
+    expect(delta.text).toMatch(/^[+−]\d+\.\d\d$/);
+    expect(delta.rangeSeconds).toBe(1);
+    expect(delta.fraction).toBeGreaterThanOrEqual(-1);
+    expect(delta.fraction).toBeLessThanOrEqual(1);
+    expect(delta.predictedSeconds).toBeCloseTo((timer.bestSeconds ?? 0) + delta.gapSeconds, 6);
+    const sectors = propsAt('sectors', late) as SectorTimesProps;
+    expect(sectors.sectorCount).toBe(2);
+  });
+
+  it('draws nothing without laps, and nothing for G or steering the log lacks', () => {
+    const bare = buildOverlayTimeline(activity, { video: { durationSeconds: span } });
+    for (const id of ['timer', 'sectors', 'delta']) {
+      expect(contractPropsFor(template, template.components.find((c) => c.id === id)!, bare.sampleAt(span * 0.7), bare, context(activity)), id).toBeUndefined();
+    }
+    const plain = ride();
+    const flat = buildOverlayTimeline(plain, { video: { durationSeconds: 60 } });
+    for (const id of ['steering', 'gforce']) {
+      expect(contractPropsFor(template, template.components.find((c) => c.id === id)!, flat.sampleAt(30), flat, context(plain)), id).toBeUndefined();
+    }
+  });
+
+  it('is drawn by each example inside its box, at the start, in a lap and with the sector times in', () => {
+    const examples: [string, ComponentDraw<never>][] = [
+      ['steering', drawSteering as ComponentDraw<never>],
+      ['gforce', drawGForce as ComponentDraw<never>],
+      ['timer', drawLapTimer as ComponentDraw<never>],
+      ['sectors', drawSectorTimes as ComponentDraw<never>],
+      ['delta', drawLapDelta as ComponentDraw<never>],
+    ];
+    for (const [id, draw] of examples) {
+      let drawn = 0;
+      for (const t of [0, span * 0.1, span * 0.5, span * 0.7, span]) {
+        const big = { ...template.components.find((c) => c.id === id)!, rect: { x: 0.05, y: 0.05, width: 0.45, height: 0.3 } };
+        const props = contractPropsFor(template, big, timeline.sampleAt(t), timeline, context(activity));
+        if (!props) continue;
+        drawn += drawsInside(draw as ComponentDraw<ContractProps>, props).points.length;
+      }
+      expect(drawn, id).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe('the documentation says what the contract holds (AV-1017)', () => {
   const read = (name: string) => readFileSync(`docs/components/${name}`, 'utf8');
   const keysOf = (value: unknown, into = new Set<string>()): Set<string> => {
@@ -1084,6 +1201,26 @@ describe('the documentation says what the contract holds (AV-1017)', () => {
     { page: 'splits.md', ids: ['splits', 'splits-list', 'splits-imperial'] },
   ];
 
+  it('motorsport.md documents every prop its sections give, and the dial and gauge pages the ones they gained', () => {
+    const run = motorsportRun();
+    const span = (run.points.at(-1)!.time!.getTime() - run.points[0]!.time!.getTime()) / 1000;
+    const lapTimeline = buildOverlayTimeline(run, { video: { durationSeconds: span }, laps: { kind: 'lines', lines: MOTORSPORT_LINES } });
+    const motorsport = motorsportTemplate();
+    const keys = new Set<string>();
+    for (const item of motorsport.components) {
+      for (const t of [span * 0.1, span * 0.7]) {
+        const props = contractPropsFor(motorsport, item, lapTimeline.sampleAt(t), lapTimeline, context(run));
+        if (props) keysOf(props, keys);
+      }
+    }
+    const text = read('motorsport.md');
+    // `sectors` carries its own members (`number`, `seconds`, ...) only when a sector is finished: read at the end of a lap.
+    for (const key of keys) expect(text.includes(`\`${key}\``), `motorsport.md does not mention \`${key}\``).toBe(true);
+    for (const key of ['number', 'seconds', 'bestSeconds', 'verdict', 'orientation', 'showValue']) expect(text + read('gauges.md')).toContain(`\`${key}\``);
+    for (const key of ['redFrom', 'redFromFraction', 'shiftLight']) expect(read('dials.md')).toContain(`\`${key}\``);
+    expect(read('gauges.md')).toContain('`bar`');
+  });
+
   for (const { page, ids } of sections) {
     it(`${page} documents every prop its section gives`, () => {
       const text = read(page);
@@ -1110,7 +1247,7 @@ describe('the documentation says what the contract holds (AV-1017)', () => {
     expect(readme).toContain('TD-085');
     expect(readme).toContain('/issues/19');
     expect(readme).toMatch(/not built/i);
-    for (const page of ['figures.md', 'gauges.md', 'along-the-route.md', 'whole-activity.md', 'zones.md', 'dials.md', 'charts.md', 'gradient.md', 'compass.md', 'splits.md']) {
+    for (const page of ['figures.md', 'gauges.md', 'along-the-route.md', 'whole-activity.md', 'zones.md', 'dials.md', 'charts.md', 'gradient.md', 'compass.md', 'splits.md', 'motorsport.md']) {
       expect(readme).toContain(page);
     }
     expect(readme).toContain('/issues/21');

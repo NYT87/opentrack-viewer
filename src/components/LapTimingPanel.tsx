@@ -9,21 +9,12 @@ import {
   type SavedLineSet,
 } from '../domain/laps/savedLines';
 import type { TimedLap } from '../domain/laps/timing';
-import { MISSING } from '../domain/units';
+import { MISSING, formatLapTime } from '../domain/units';
 import { useInteractionStore } from '../state/interactionStore';
 import { useLapTimingStore, type LineKey } from '../state/lapTimingStore';
 import type { LapTiming } from './useLapTiming';
 
-/** M:SS.mmm, or H:MM:SS.mmm: lap times to the millisecond. */
-export function formatLapTime(seconds: number | undefined): string {
-  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return MISSING;
-  const total = Math.round(seconds * 1000);
-  const hours = Math.floor(total / 3_600_000);
-  const minutes = Math.floor((total % 3_600_000) / 60_000);
-  const rest = (total % 60_000) / 1000;
-  const secs = rest.toFixed(3).padStart(6, '0');
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
-}
+export { formatLapTime };
 
 /** "+0.42 s" or "-0.42 s", the sign always said. */
 export function formatGap(seconds: number): string {

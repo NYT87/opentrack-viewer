@@ -28,11 +28,12 @@ import { dataSourceId, type OverlayMetricKey, type OverlayTimeline } from './tim
 import { DERIVED_SUFFIX } from '../domain/charts';
 import { DEFAULT_DIAL, activityRange } from './dial';
 import { DEFAULT_GRADIENT } from './gradient';
+import { DEFAULT_G_FORCE, DEFAULT_LAP_DELTA, DEFAULT_LAP_TIMER, DEFAULT_SECTOR_TIMES, DEFAULT_STEERING } from './motorsport';
 import { DEFAULT_COMPASS } from './compass';
 import { cappedMapIds } from './insetCamera';
 import { DEFAULT_SPLITS, splitsContentHeight, splitsMetrics, splitsUnavailableReason } from './splits';
 import { ELEVATION_MISSING, METRIC_MISSING, NO_ROUTE } from './missingData';
-import { PREDEFINED_ENTRIES, predefinedAvailability, predefinedEntry, type StartLayoutId, componentsFromSportLayout } from './predefined';
+import { PREDEFINED_ENTRIES, predefinedAvailability, predefinedEntry, type StartLayoutId, componentsFromMotorsportLayout, componentsFromSportLayout } from './predefined';
 import { cleanFamily } from './fonts';
 import { readPrivacyTrim, type PrivacyTrim } from './privacyTrim';
 import type { MeasureText } from './staticImage';
@@ -99,6 +100,12 @@ export type CanvasElementKey =
   | 'compass'
   /** AV-1021. Splits: the file's laps, or every kilometre or mile. */
   | 'splits'
+  /** AV-1304 (TD-112). The motorsport components that are not a figure, a gauge or a dial. */
+  | 'steering'
+  | 'gForce'
+  | 'lapTimer'
+  | 'sectorTimes'
+  | 'lapDelta'
   | 'route'
   | 'progress'
   | 'elevationProfile'
@@ -318,7 +325,7 @@ export function canvasElementChoices(timeline: OverlayTimeline, still: StillImag
   return [...live, ...gauges, ...told, ...whole, ...shapes, ...pictures];
 }
 
-const SPORT_GROUPS = { cycling: 'Cycling', running: 'Running', any: 'Any sport' } as const;
+const SPORT_GROUPS = { cycling: 'Cycling', running: 'Running', motorsport: 'Motorsport', any: 'Any sport' } as const;
 
 const HEART_RATE_RANGE = { min: 50, max: 200 };
 
@@ -358,6 +365,9 @@ export function newCanvasComponent(
   if (key === 'gradient') return newGradientComponent(template, size);
   if (key === 'compass') return newCompassComponent(template, size);
   if (key === 'splits') return newSplitsComponent(template, size);
+  if (key === 'steering') return newSteeringComponent(template, size);
+  if (key === 'gForce') return newGForceComponent(template, size);
+  if (key === 'lapTimer' || key === 'sectorTimes' || key === 'lapDelta') return newLapComponent(template, key, size);
   if (key.startsWith('shape:')) {
     const kind = key.slice('shape:'.length) as ShapeKind;
     return {
@@ -550,6 +560,52 @@ export function splitsRect(component: OverlayComponent, size: { width: number; h
   const em = (BASE_FONT_CQW / 100) * size.width * style.fontScale;
   const height = splitsContentHeight(splitsMetrics(em, size.width, component.figure), component.splits ?? DEFAULT_SPLITS, em) / size.height;
   return normalizeRect({ ...component.rect, height: Math.min(1, height) });
+}
+
+/**
+ * AV-1304 (TD-112). A frame's height share of `ems` of the base type: the box of a text component is as tall as its lines, so it
+ * is the same size on the picture in a landscape frame and a portrait one.
+ */
+export const emHeight = (ems: number, size: { width: number; height: number }): number => Math.min(1, (ems * BASE_FONT_CQW * size.width) / (100 * size.height));
+
+/** AV-1304. A steering wheel: a square in the top-left with the wheel and the angle written under it, white. */
+export function newSteeringComponent(template: OverlayTemplate, size: { width: number; height: number }): OverlayComponent {
+  const aspect = size.width / size.height;
+  const side = Math.min(0.18, 0.18 / aspect);
+  return {
+    id: freshComponentId(template, 'steering'),
+    type: 'steering',
+    visible: true,
+    unitMode: 'auto',
+    style: {},
+    rect: normalizeRect({ x: 0.04, y: 0.04, width: side, height: side * aspect }),
+    source: { kind: 'metric', metric: 'steering' },
+    steering: { ...DEFAULT_STEERING },
+  };
+}
+
+/** AV-1304. The G-force plot: a square in the top-left, 2 g across, a 3 s trail. */
+export function newGForceComponent(template: OverlayTemplate, size: { width: number; height: number }): OverlayComponent {
+  const aspect = size.width / size.height;
+  const side = Math.min(0.22, 0.22 / aspect);
+  return {
+    id: freshComponentId(template, 'g-force'),
+    type: 'gForce',
+    visible: true,
+    unitMode: 'auto',
+    style: {},
+    rect: normalizeRect({ x: 0.04, y: 0.04, width: side, height: side * aspect }),
+    gForce: { ...DEFAULT_G_FORCE },
+  };
+}
+
+/** AV-1304. The lap timer, the sector times or the delta bar: a card in the top-left as tall as its lines. */
+export function newLapComponent(template: OverlayTemplate, type: 'lapTimer' | 'sectorTimes' | 'lapDelta', size: { width: number; height: number }): OverlayComponent {
+  const base = { visible: true, unitMode: 'auto' as const, style: {} };
+  const rect = (width: number, ems: number) => normalizeRect({ x: 0.04, y: 0.04, width, height: emHeight(ems, size) });
+  if (type === 'lapTimer') return { ...base, id: freshComponentId(template, 'lap-timer'), type, rect: rect(0.2, 5.6), lapTimer: { ...DEFAULT_LAP_TIMER } };
+  if (type === 'sectorTimes') return { ...base, id: freshComponentId(template, 'sector-times'), type, rect: rect(0.22, 6.4), sectorTimes: { ...DEFAULT_SECTOR_TIMES } };
+  return { ...base, id: freshComponentId(template, 'lap-delta'), type, rect: rect(0.26, 3.6), lapDelta: { ...DEFAULT_LAP_DELTA } };
 }
 
 /** AV-1019. How long the grade and the heading are averaged over to start with. */
@@ -961,6 +1017,7 @@ export function componentsFromStart(
   size: { width: number; height: number },
   units: UnitSystem = 'metric',
 ): OverlayComponent[] {
+  if (id === 'motorsport') return componentsFromMotorsportLayout(timeline, size, units);
   return id === 'cycling' || id === 'running'
     ? componentsFromSportLayout(id, timeline, size, units)
     : componentsFromPreset(id, timeline, size);

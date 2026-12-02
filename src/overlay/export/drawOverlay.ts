@@ -11,7 +11,8 @@ import { FIGURE_MIN_TOP_EMS, figureLayout, haloShadow } from '../figureLayout';
 import { fontStack } from '../fonts';
 import { drawShape } from '../shapes';
 import { createInsetModels } from '../insetCamera';
-import { drawInset, drawInsetBorder, insetPath, type InsetMapSource } from './drawInset';
+import { drawInset, drawInsetBorder, drawInsetGates, insetPath, type InsetMapSource } from './drawInset';
+
 import { extractRoute } from '../routeImage';
 import { layoutStillText, stillValue, type PlannedStillItem } from '../staticImage';
 import {
@@ -33,6 +34,12 @@ import { drawChart, drawSeries } from './drawChart';
 import { drawCompass } from './drawCompass';
 import { drawDial } from './drawDial';
 import { drawGradient } from './drawGradient';
+import { drawVerticalBar } from './drawBar';
+import { drawSteering } from './drawSteering';
+import { drawGForce } from './drawGForce';
+import { drawLapTimer } from './drawLapTimer';
+import { drawSectorTimes } from './drawSectorTimes';
+import { drawLapDelta } from './drawLapDelta';
 import { drawZones } from './drawZones';
 import { createZoneTimes } from '../zones';
 import { drawSplits } from './drawSplits';
@@ -482,6 +489,8 @@ export function createOverlayRenderer(input: OverlayRendererInput): OverlayRende
 
         if (inset) {
           if (moment) drawInset(ctx, inset, ready, em, moment, options?.maps);
+          // AV-1304 (TD-112). The timing lines, across the route; not with a privacy trim, which would show where a hidden end is.
+          if (moment && inset.setting.gates && timeline.lapLines && !template.privacyTrim) drawInsetGates(ctx, inset, ready, moment, timeline.lapLines);
           drawInsetBorder(ctx, inset, box, em, Math.min(width, height));
         } else if (component.type === 'routeInset') {
           drawRoute(ctx, box, ready, sample);
@@ -511,6 +520,16 @@ export function createOverlayRenderer(input: OverlayRendererInput): OverlayRende
           drawGradient(ctx, box, ready, em, width);
         } else if (component.type === 'compass') {
           drawCompass(ctx, box, ready, em, width);
+        } else if (component.type === 'steering') {
+          drawSteering(ctx, box, ready, em, width);
+        } else if (component.type === 'gForce') {
+          drawGForce(ctx, box, ready, em, width);
+        } else if (component.type === 'lapTimer') {
+          drawLapTimer(ctx, box, ready, em, width);
+        } else if (component.type === 'sectorTimes') {
+          drawSectorTimes(ctx, box, ready, em, width);
+        } else if (component.type === 'lapDelta') {
+          drawLapDelta(ctx, box, ready, em, width);
         } else if (component.type === 'chart') {
           const series = seriesOf(component);
           if (series && component.source) drawChart(ctx, box, ready, em, series, chartMoment(series, component.source, sample, timeline), units, timeline);
@@ -519,8 +538,12 @@ export function createOverlayRenderer(input: OverlayRendererInput): OverlayRende
           ctx.fillRect(box.x, box.y, box.w, box.h);
           ctx.fillStyle = ready.style.accentColor;
           ctx.fillRect(box.x, box.y, box.w * (ready.fraction ?? 0), box.h);
+        } else if (component.type === 'gauge' && component.bar?.orientation === 'vertical') {
+          // AV-1304 (TD-112). A pedal bar standing up.
+          drawVerticalBar(ctx, box, ready, em, width);
         } else {
-          drawFigure(ctx, box, ready, em);
+          // A bar that writes no value draws its label and track alone.
+          drawFigure(ctx, box, component.bar?.showValue === false ? { ...ready, text: '' } : ready, em);
         }
         ctx.restore();
       };

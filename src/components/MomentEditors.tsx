@@ -13,6 +13,17 @@ import {
   setGradientBand,
 } from '../overlay/gradient';
 import { STORED_UNITS } from '../overlay/contract';
+import {
+  DEFAULT_BAR,
+  DEFAULT_G_FORCE,
+  DEFAULT_LAP_DELTA,
+  DEFAULT_LAP_TIMER,
+  DEFAULT_SECTOR_TIMES,
+  DEFAULT_SHIFT_COLOR,
+  DEFAULT_STEERING,
+  G_FORCE_LIMITS,
+  LAP_DELTA_LIMITS,
+} from '../overlay/motorsport';
 import { CLOCK_OFFSET_LIMITS, DEFAULT_CLOCK, STOPWATCH_START_MAX_SECONDS, formatStopwatch, parseClockSetting, type ClockZoneChoice } from '../overlay/liveFigures';
 import { formatUtcOffset } from '../overlay/dateFormat';
 import {
@@ -22,8 +33,14 @@ import {
   type OverlayChartSetting,
   type OverlayCompassSetting,
   type OverlayComponent,
+  type OverlayBarSetting,
   type OverlayDialSetting,
+  type OverlayGForceSetting,
   type OverlayGradientSetting,
+  type OverlayLapDeltaSetting,
+  type OverlayLapTimerSetting,
+  type OverlaySectorTimesSetting,
+  type OverlaySteeringSetting,
   type OverlaySplitsSetting,
   type SplitsRate,
   effectiveUnits,
@@ -195,7 +212,19 @@ export function DialEditor({ id, component, timeline, units, smoothingField, onC
       />
     );
   const range = component.range ?? own ?? { min: 0, max: 100 };
-  const withDial = (patch: Partial<OverlayDialSetting>) => onChange((current) => ({ ...current, dial: { ...(current.dial ?? DEFAULT_DIAL), ...patch } }));
+  // An unset member is dropped, not kept as `undefined`: a red zone turned off is no red zone in the layout.
+  const withDial = (patch: { [K in keyof OverlayDialSetting]?: OverlayDialSetting[K] | undefined }) =>
+    onChange((current) => {
+      const dial: Record<string, unknown> = { ...(current.dial ?? DEFAULT_DIAL), ...patch };
+      for (const key of Object.keys(dial)) if (dial[key] === undefined) delete dial[key];
+      return { ...current, dial: dial as unknown as OverlayDialSetting };
+    });
+  // AV-1304 (TD-112). Where a red zone or a shift light starts when it is turned on: 90 % along the range, to a tidy figure.
+  const along = (share: number) => {
+    const raw = range.min + (range.max - range.min) * share;
+    const step = (range.max - range.min) / 50;
+    return round(Math.round(raw / step) * step, 6);
+  };
   const setRange = (next: { min: number; max: number }) => onChange((current) => ({ ...current, range: next }));
   return (
     <>
@@ -272,7 +301,180 @@ export function DialEditor({ id, component, timeline, units, smoothingField, onC
       <ColorField id={`${id}-dial-track`} label="Track colour" value={setting.trackColor} onChange={(trackColor) => withDial({ trackColor })} />
       <ColorField id={`${id}-dial-fill`} label="Filled part colour" value={setting.fillColor} onChange={(fillColor) => withDial({ fillColor })} />
       <ColorField id={`${id}-dial-needle`} label="Needle colour" value={setting.needleColor} onChange={(needleColor) => withDial({ needleColor })} />
+      <label className="overlay-controls__choice">
+        <input type="checkbox" checked={setting.redFrom !== undefined} onChange={(event) => withDial({ redFrom: event.target.checked ? along(0.9) : undefined })} />
+        <span>Red zone</span>
+      </label>
+      {setting.redFrom !== undefined &&
+        unitField({
+          id: `${id}-dial-red`,
+          label: `Red zone starts at${unit ? ` (${unit})` : ''}`,
+          hint: 'From here to the end of the range the arc is red.',
+          stored: setting.redFrom,
+          onCommit: (value) => withDial({ redFrom: value }),
+        })}
+      <label className="overlay-controls__choice">
+        <input
+          type="checkbox"
+          checked={setting.shiftLight !== undefined}
+          onChange={(event) => withDial({ shiftLight: event.target.checked ? { at: along(0.85), color: DEFAULT_SHIFT_COLOR } : undefined })}
+        />
+        <span>Shift light</span>
+      </label>
+      {setting.shiftLight !== undefined && (
+        <>
+          {unitField({
+            id: `${id}-dial-shift`,
+            label: `Shift light at${unit ? ` (${unit})` : ''}`,
+            hint: 'A lamp in the corner of the dial lights from here.',
+            stored: setting.shiftLight.at,
+            onCommit: (value) => withDial({ shiftLight: { ...(setting.shiftLight as NonNullable<typeof setting.shiftLight>), at: value } }),
+          })}
+          <ColorField
+            id={`${id}-dial-shift-colour`}
+            label="Shift light colour"
+            value={setting.shiftLight.color}
+            onChange={(color) => withDial({ shiftLight: { ...(setting.shiftLight as NonNullable<typeof setting.shiftLight>), color } })}
+          />
+        </>
+      )}
       {smoothingField}
+    </>
+  );
+}
+
+/** AV-1304 (TD-112). A bar gauge: horizontal or standing up (a pedal bar), with its value written or not. */
+export function BarEditor({ id, component, onChange }: { id: string; component: OverlayComponent; onChange: Patch }) {
+  const setting = component.bar ?? DEFAULT_BAR;
+  const withBar = (patch: Partial<OverlayBarSetting>) =>
+    onChange((current) => {
+      const bar = { ...(current.bar ?? DEFAULT_BAR), ...patch };
+      // Back to the plain horizontal bar with its value is no setting at all.
+      const next = { ...current };
+      if (bar.orientation === DEFAULT_BAR.orientation && bar.showValue === DEFAULT_BAR.showValue) delete next.bar;
+      else next.bar = bar;
+      return next;
+    });
+  return (
+    <>
+      <div className="overlay-controls__field">
+        <label htmlFor={`${id}-bar-orientation`}>Bar</label>
+        <select id={`${id}-bar-orientation`} className="select" value={setting.orientation} onChange={(event) => withBar({ orientation: event.target.value === 'vertical' ? 'vertical' : 'horizontal' })}>
+          <option value="horizontal">Lying across, filling from the left</option>
+          <option value="vertical">Standing up, filling from the bottom</option>
+        </select>
+      </div>
+      <label className="overlay-controls__choice">
+        <input type="checkbox" checked={setting.showValue} onChange={(event) => withBar({ showValue: event.target.checked })} />
+        <span>Write the value</span>
+      </label>
+    </>
+  );
+}
+
+/** AV-1304. The steering wheel: its colour and whether the angle is written. */
+export function SteeringEditor({ id, component, smoothingField, onChange }: { id: string; component: OverlayComponent; smoothingField: ReactNode; onChange: Patch }) {
+  const setting = component.steering ?? DEFAULT_STEERING;
+  const withSteering = (patch: Partial<OverlaySteeringSetting>) => onChange((current) => ({ ...current, steering: { ...(current.steering ?? DEFAULT_STEERING), ...patch } }));
+  return (
+    <>
+      <label className="overlay-controls__choice">
+        <input type="checkbox" checked={setting.angle} onChange={(event) => withSteering({ angle: event.target.checked })} />
+        <span>Write the angle</span>
+      </label>
+      <ColorField id={`${id}-steering-wheel`} label="Wheel colour" value={setting.wheelColor} onChange={(wheelColor) => withSteering({ wheelColor })} />
+      {smoothingField}
+    </>
+  );
+}
+
+/** AV-1304. The G-force plot: the range in g, the trail in seconds and the colours. */
+export function GForceEditor({ id, component, smoothingField, onChange }: { id: string; component: OverlayComponent; smoothingField: ReactNode; onChange: Patch }) {
+  const setting = component.gForce ?? DEFAULT_G_FORCE;
+  const withGForce = (patch: Partial<OverlayGForceSetting>) => onChange((current) => ({ ...current, gForce: { ...(current.gForce ?? DEFAULT_G_FORCE), ...patch } }));
+  const { range, trailSeconds } = G_FORCE_LIMITS;
+  return (
+    <>
+      <PercentField
+        id={`${id}-g-range`}
+        label="Range (g)"
+        hint={`${range.min} to ${range.max}. The outer ring; there is a ring every half a g.`}
+        value={String(setting.range)}
+        min={range.min}
+        max={range.max}
+        step={0.5}
+        onCommit={(value) => withGForce({ range: Math.min(range.max, Math.max(range.min, round(value, 2))) })}
+      />
+      <PercentField
+        id={`${id}-g-trail`}
+        label="Trail (seconds)"
+        hint={`${trailSeconds.min} to ${trailSeconds.max}. 0 draws the point alone.`}
+        value={String(setting.trailSeconds)}
+        min={trailSeconds.min}
+        max={trailSeconds.max}
+        step={0.5}
+        onCommit={(value) => withGForce({ trailSeconds: Math.min(trailSeconds.max, Math.max(trailSeconds.min, round(value, 2))) })}
+      />
+      <ColorField id={`${id}-g-rings`} label="Ring colour" value={setting.ringColor} onChange={(ringColor) => withGForce({ ringColor })} />
+      <ColorField id={`${id}-g-point`} label="Point and trail colour" value={setting.pointColor} onChange={(pointColor) => withGForce({ pointColor })} />
+      {smoothingField}
+    </>
+  );
+}
+
+/** AV-1304. The lap timer: whether it shows the last lap and the best lap so far. */
+export function LapTimerEditor({ id, component, onChange }: { id: string; component: OverlayComponent; onChange: Patch }) {
+  const setting = component.lapTimer ?? DEFAULT_LAP_TIMER;
+  const withTimer = (patch: Partial<OverlayLapTimerSetting>) => onChange((current) => ({ ...current, lapTimer: { ...(current.lapTimer ?? DEFAULT_LAP_TIMER), ...patch } }));
+  return (
+    <>
+      <label className="overlay-controls__choice" htmlFor={`${id}-lap-last`}>
+        <input id={`${id}-lap-last`} type="checkbox" checked={setting.showLast} onChange={(event) => withTimer({ showLast: event.target.checked })} />
+        <span>Show the last lap</span>
+      </label>
+      <label className="overlay-controls__choice" htmlFor={`${id}-lap-best`}>
+        <input id={`${id}-lap-best`} type="checkbox" checked={setting.showBest} onChange={(event) => withTimer({ showBest: event.target.checked })} />
+        <span>Show the best lap so far</span>
+      </label>
+    </>
+  );
+}
+
+/** AV-1304. The sector times: the colours of a sector faster and slower than the best before. */
+export function SectorTimesEditor({ id, component, onChange }: { id: string; component: OverlayComponent; onChange: Patch }) {
+  const setting = component.sectorTimes ?? DEFAULT_SECTOR_TIMES;
+  const withSectors = (patch: Partial<OverlaySectorTimesSetting>) => onChange((current) => ({ ...current, sectorTimes: { ...(current.sectorTimes ?? DEFAULT_SECTOR_TIMES), ...patch } }));
+  return (
+    <>
+      <ColorField id={`${id}-sector-faster`} label="Faster sector colour" value={setting.fasterColor} onChange={(fasterColor) => withSectors({ fasterColor })} />
+      <ColorField id={`${id}-sector-slower`} label="Slower sector colour" value={setting.slowerColor} onChange={(slowerColor) => withSectors({ slowerColor })} />
+    </>
+  );
+}
+
+/** AV-1304. The delta bar: the range in seconds, the predicted lap time and the colours ahead and behind. */
+export function LapDeltaEditor({ id, component, onChange }: { id: string; component: OverlayComponent; onChange: Patch }) {
+  const setting = component.lapDelta ?? DEFAULT_LAP_DELTA;
+  const withDelta = (patch: Partial<OverlayLapDeltaSetting>) => onChange((current) => ({ ...current, lapDelta: { ...(current.lapDelta ?? DEFAULT_LAP_DELTA), ...patch } }));
+  const { range } = LAP_DELTA_LIMITS;
+  return (
+    <>
+      <PercentField
+        id={`${id}-delta-range`}
+        label="Range (seconds)"
+        hint={`${range.min} to ${range.max}. The gap that fills half the bar.`}
+        value={String(setting.range)}
+        min={range.min}
+        max={range.max}
+        step={0.5}
+        onCommit={(value) => withDelta({ range: Math.min(range.max, Math.max(range.min, round(value, 2))) })}
+      />
+      <label className="overlay-controls__choice" htmlFor={`${id}-delta-predicted`}>
+        <input id={`${id}-delta-predicted`} type="checkbox" checked={setting.showPredicted} onChange={(event) => withDelta({ showPredicted: event.target.checked })} />
+        <span>Write the predicted lap time</span>
+      </label>
+      <ColorField id={`${id}-delta-ahead`} label="Ahead colour" value={setting.aheadColor} onChange={(aheadColor) => withDelta({ aheadColor })} />
+      <ColorField id={`${id}-delta-behind`} label="Behind colour" value={setting.behindColor} onChange={(behindColor) => withDelta({ behindColor })} />
     </>
   );
 }

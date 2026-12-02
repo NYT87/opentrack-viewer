@@ -1,3 +1,4 @@
+import { useOverlayLapSource } from './useOverlayLapSource';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { Activity } from '../domain/activity';
@@ -143,9 +144,11 @@ export function OverlayPreview({
 
   const durationSeconds = video.timing?.durationSeconds ?? elementDuration;
 
+  // AV-1304 (TD-112). The laps the lap components time by, the same for the preview and every export.
+  const { source: laps } = useOverlayLapSource(activity);
   const builtTimeline = useMemo(
-    () => buildOverlayTimeline(activity, { video: { durationSeconds, start: video.timing?.start, warp: videoWarp }, offsetSeconds }),
-    [activity, durationSeconds, video.timing?.start, videoWarp, offsetSeconds],
+    () => buildOverlayTimeline(activity, { video: { durationSeconds, start: video.timing?.start, warp: videoWarp }, offsetSeconds, laps }),
+    [activity, durationSeconds, video.timing?.start, videoWarp, offsetSeconds, laps],
   );
   // AV-1025. A stopwatch counts from the cut's start, in the preview as in the export. Only its zero
   // depends on the cut, so dragging the trim handle wraps the timeline rather than rebuilding it.

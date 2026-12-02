@@ -6,6 +6,7 @@ import { smoothedValueAt } from '../overlay/timeline';
 import { zoneBounds, zoneIndex } from '../overlay/zones';
 import { parseGpx } from '../parsers/gpx/parseGpx';
 import { readFixture } from '../test/helpers/fixtures';
+import { MOTORSPORT_LINES, motorsportRun } from '../test/helpers/lapRoute';
 import { activityThrough, straightNorth, type TestPoint } from '../test/helpers/mapVideoRoutes';
 import { createMapVideoFigures, mapVideoOverlayTimeline, shownActivity, summaryCardTemplate } from './figures';
 import { buildMapVideoModel } from './model';
@@ -427,5 +428,18 @@ describe('a figure’s label and value, styled apart, over the map video (AV-101
     expect(styled).toMatch(/fillText\("45\.6 km\/h", [\d.]+, [\d.]+\) fill="#ffffff" font="bold/);
     expect(drawn({ showLabel: false })).not.toMatch(/SPEED/);
     expect(drawn({ showLabel: false })).toMatch(/fillText\("45\.6 km\/h"/);
+  });
+});
+
+describe('the timing lines on the map video (AV-1304, TD-112)', () => {
+  const laps = { kind: 'lines' as const, lines: MOTORSPORT_LINES };
+  it('hands the lines to the inset, and withholds them under a privacy trim, which cuts the route they mark', () => {
+    const run = motorsportRun();
+    const whole = settings();
+    const trimmed = settings({ privacyTrim: { startMeters: 30, endMeters: 0 } });
+    expect(mapVideoOverlayTimeline(run, modelOf(run), whole, laps).lapLines).toEqual(MOTORSPORT_LINES);
+    expect(mapVideoOverlayTimeline(run, modelOf(run, trimmed), trimmed, laps).lapLines).toBeUndefined();
+    // The laps are still timed: only the drawing is cut.
+    expect(mapVideoOverlayTimeline(run, modelOf(run, trimmed), trimmed, laps).available.has('laps')).toBe(true);
   });
 });
