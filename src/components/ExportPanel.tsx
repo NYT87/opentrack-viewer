@@ -13,6 +13,10 @@ export interface ExportPanelProps {
   activity: Activity;
   /** The chart selection, when there is one (AV-509). */
   selectedRange?: ActivityPointRange;
+  /** AV-1403. What the section choice is called; the Track session page names the lap. */
+  sectionLabel?: string;
+  /** AV-1403. The heading level of the title, for a page where the panel sits under a heading. */
+  titleLevel?: 'h2' | 'h4';
 }
 
 interface Outcome {
@@ -27,7 +31,7 @@ interface Outcome {
  * browser's own download mechanism: nothing is uploaded, and no server is
  * involved in producing the file (plan §5).
  */
-export function ExportPanel({ activity, selectedRange }: ExportPanelProps) {
+export function ExportPanel({ activity, selectedRange, sectionLabel = 'Selected section', titleLevel: Title = 'h2' }: ExportPanelProps) {
   const formatId = useId();
   /*
    * AV-555. An ordinary file defaults to its source format. A merged activity
@@ -115,7 +119,7 @@ export function ExportPanel({ activity, selectedRange }: ExportPanelProps) {
 
   return (
     <div className="export">
-      <h2 className="export__title">Export</h2>
+      <Title className="export__title">Export</Title>
       <p className="export__body">
         Writes a new file from the activity you have open. The file is built in this tab and
         saved by your browser — nothing is uploaded.
@@ -160,7 +164,7 @@ export function ExportPanel({ activity, selectedRange }: ExportPanelProps) {
                 checked={wantsSection}
                 onChange={() => setWantsSection(true)}
               />
-              Selected section
+              {sectionLabel}
             </label>
           </fieldset>
         )}

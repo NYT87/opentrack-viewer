@@ -5,6 +5,8 @@ import type { SourceTimecode } from '../overlay/timecode';
 import type { Activity } from '../domain/activity';
 import { DEFAULT_OVERLAY_CONTROLS, type OverlayControls } from '../overlay/presets';
 import { EMPTY_CANVAS_DRAFT, type CanvasDraft } from '../overlay/customCanvas';
+import type { StartLayoutId } from '../overlay/predefined';
+import type { OverlayLapOrigin, OverlayLapSource } from '../overlay/laps';
 
 /**
  * What the overlay page knows about a video's clock, as its container states
@@ -117,6 +119,18 @@ interface OverlayState {
   setCanvasMode: (canvasMode: boolean) => void;
   canvasDraft: CanvasDraft;
   setCanvasDraft: (draft: CanvasDraft) => void;
+  /**
+   * AV-1403 (TD-121). A starting layout a hand-over asks the canvas for: the canvas
+   * applies it once to an empty draft, shows it in *Start from*, and clears this.
+   */
+  pendingStartLayout: StartLayoutId | undefined;
+  setPendingStartLayout: (id: StartLayoutId | undefined) => void;
+  /**
+   * AV-1403 (TD-121). The laps a hand-over resolved on its own page, for that activity only (keyed by the
+   * object): the overlay uses them while that activity is its own, since leaving the page lets its lines go.
+   */
+  handedLaps: { activity: Activity; source: OverlayLapSource | undefined; from: OverlayLapOrigin } | undefined;
+  setHandedLaps: (laps: NonNullable<OverlayState['handedLaps']>) => void;
   /** AV-1006. Reported by the preview; forgotten with the video. */
   media: OverlayMedia | undefined;
   setMedia: (media: OverlayMedia | undefined) => void;
@@ -174,9 +188,14 @@ export const useOverlayStore = create<OverlayState>((set, get) => ({
   setTrim: (trim) => set({ trim }),
   controls: DEFAULT_OVERLAY_CONTROLS,
   canvasMode: false,
-  setCanvasMode: (canvasMode) => set({ canvasMode }),
+  // Leaving the canvas drops a layout request it never took (a video that never loaded).
+  setCanvasMode: (canvasMode) => set(canvasMode ? { canvasMode } : { canvasMode, pendingStartLayout: undefined }),
   canvasDraft: EMPTY_CANVAS_DRAFT,
   setCanvasDraft: (canvasDraft) => set({ canvasDraft }),
+  handedLaps: undefined,
+  setHandedLaps: (handedLaps) => set({ handedLaps }),
+  pendingStartLayout: undefined,
+  setPendingStartLayout: (pendingStartLayout) => set({ pendingStartLayout }),
   media: undefined,
 
   setMedia: (media) =>
@@ -213,6 +232,7 @@ export const useOverlayStore = create<OverlayState>((set, get) => ({
 
   setActivity: (activity, origin, options) =>
     set((state) => ({
+      handedLaps: undefined,
       offsetSeconds: 0,
       source: {
         video: state.source.video,
@@ -223,10 +243,11 @@ export const useOverlayStore = create<OverlayState>((set, get) => ({
     })),
 
   clearActivity: () =>
-    set((state) => ({ offsetSeconds: 0, source: { video: state.source.video } })),
+    set((state) => ({ offsetSeconds: 0, handedLaps: undefined, source: { video: state.source.video } })),
 
   setStandaloneActivity: (activity, options) =>
     set({
+      handedLaps: undefined,
       offsetSeconds: 0,
       speed: undefined,
       trim: undefined,
@@ -246,7 +267,7 @@ export const useOverlayStore = create<OverlayState>((set, get) => ({
 
   clear: () => {
     const { source, offsetSeconds, speed, trim, media } = get();
-    set({ source: {}, offsetSeconds: 0, speed: undefined, trim: undefined, media: undefined });
+    set({ source: {}, offsetSeconds: 0, speed: undefined, trim: undefined, media: undefined, pendingStartLayout: undefined, handedLaps: undefined });
     return { source, offsetSeconds, speed, trim, media };
   },
 

@@ -2093,6 +2093,22 @@ Acceptance criteria:
 - **Privacy.** Nothing leaves the device; nothing new is stored.
 - Tests: corners on a synthetic lap with known minima (and a shallow dip that is not one, two close minima merged); braking point from brake and from G, and none; entry, minimum and exit speeds; the sector grid's bests, gaps and theoretical best, and a missing sector; the G-G points, range and the reference envelope; the page showing each section only when its data is there; a browser test opening a motorsport fixture, selecting a corner, and reading the map's and charts' zoom (the charts' distance range) and *Whole lap*.
 
+
+#### AV-1403: From a Track Session to an Overlay, a Map Video or an Exported Lap
+
+Dependencies: AV-1401, AV-1304
+
+GitHub issue #81. The Track session page shows a session; the tools that make something of it (the overlay, the map video, the exporters) are reached only from the viewer.
+
+Acceptance criteria:
+- **One box** on the page, *Use this session*, after the analysis: the three below, each saying in a sentence what it does and that nothing is uploaded.
+- **Make an overlay.** Hands the session's activity (the whole of it) to the overlay page through the overlay store's own `setActivity(activity, 'hand')`, so a video already held there stays and is lined up with it; opens the canvas (`setCanvasMode(true)`), and asks for the *Motorsport* starting layout (`START_LAYOUTS` id `motorsport`), which the canvas applies once on arrival when its draft is empty (a canvas the reader has already built is not replaced: the *Start from* select shows *Motorsport* so one press applies it). The laps the overlay times by are the page's: the hand-over resolves them as the overlay would (`resolveOverlayLapSource` from the lap timing store and the saved sets) and hands them over with the activity (the overlay store's `handedLaps`, keyed by that activity object), because the *Lap timing* box lets its lines go when the page is left; `useOverlayLapSource` returns them while that activity is the overlay's, and any other activity resolves as before.
+- **Make a map video.** The map video page's `MapVideoLink` with a new origin `trackSession` (labelled "From Track session"), for the whole session or, with *Only <lap name>* ticked, the selected lap (the lap picked in the lap table, else the best), sliced with `lapPointRange` / `sliceActivity`. A lap the map video would refuse gets the page's existing refusal (no button).
+- **Export the selected lap.** The viewer's `ExportPanel` with the selected lap's point range as its section, under its existing rules; the section choice is labelled with the lap's name (an optional label prop; the viewer keeps "Selected section"). Exporting the lap writes only that lap.
+- **Copies.** Every hand-over passes the activity (or the lap's slice) and leaves the page's own session open; activities are not mutated.
+- **Privacy.** Held in memory only; nothing stored or sent.
+- Tests: the overlay page opens with the session, the canvas and the *Motorsport* layout (and does not replace a built canvas); a log with its own laps timed by *My lines* arrives timed by the lines, and another activity resolves as before; the map video opens with the session, and with a lap; an exported lap holds only that lap's points; the page keeps its session after each hand-over; a browser test of each of the three.
+
 ### Epic E15: KML Layers and the Route Builder
 
 Milestone M14 (GitHub milestone 4). The KML layers page (`/kml-layers`) opens KMZ as well as KML, deletes single items, hands picked tracks to the Route Builder, and both pages chart the elevation of what is picked or drafted.
