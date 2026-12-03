@@ -3,7 +3,9 @@ import { resolveBasePath } from './base-path.ts';
 
 // Tests run against the same sub-path the deployment uses, so a base-path
 // mistake fails here rather than in production.
-const baseURL = `http://localhost:4173${resolveBasePath()}`;
+// PLAYWRIGHT_PORT lets two checkouts (git worktrees) run their suites at once, each on its own preview server.
+const port = Number(process.env.PLAYWRIGHT_PORT ?? 4173);
+const baseURL = `http://localhost:${port}${resolveBasePath()}`;
 
 export default defineConfig({
   testDir: './e2e',
@@ -40,7 +42,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run build && npm run preview -- --port 4173 --strictPort',
+    command: `npm run build && npm run preview -- --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

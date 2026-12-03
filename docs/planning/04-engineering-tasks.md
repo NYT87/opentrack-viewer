@@ -2074,3 +2074,65 @@ Acceptance criteria:
 - **Shared code.** The viewer keeps its *Lap timing* and comparison; the page uses the same components, not copies. A file that has no timed route says why and what to do (draw a start/finish line, or that the file has no times or positions).
 - **Privacy.** Nothing leaves the device; nothing new is stored.
 - Tests: the route and the entry points; the hand-over as a copy (the viewer keeps its activity, the page's file replaced independently); the header figures on a known session; *Colour by*; one cursor across the charts and the map; a file with no timed route; a browser test opening a motorsport log fixture to the lap table, selecting a lap, and reading the charts.
+
+### Epic E15: KML Layers and the Route Builder
+
+Milestone M14 (GitHub milestone 4). The KML layers page (`/kml-layers`) opens KMZ as well as KML, deletes single items, hands picked tracks to the Route Builder, and both pages chart the elevation of what is picked or drafted.
+
+#### AV-1501: The KML Layers Page Opens KMZ
+
+Dependencies: none
+
+GitHub issue #85. Google Earth and many apps save `.kmz`, a ZIP holding a `doc.kml`; the page opens `.kml` only.
+
+Acceptance criteria:
+- **Open.** `.kmz` is accepted by the page's picker and drop zone, alone or with other files, as `.kml` is. The archive's main KML (`doc.kml` at the root, else the first `.kml` at the root, else the first `.kml` anywhere) opens through `openKml` as that file's layers, the source named after the `.kmz` file.
+- **No new dependency.** A small reader of the ZIP's central directory; deflated entries inflated with `DecompressionStream('deflate-raw')`, stored entries read as they are.
+- **Safety.** The archive and the entry's inflated size are held to `MAX_ACTIVITY_FILE_BYTES` (inflation stops past it); encrypted, ZIP64, multi-disk and other compression methods are refused with a plain message; nothing in the archive but the chosen KML is inflated, and nothing is written out.
+- **Plain errors** in the page's existing refused-file notes: "has no KML inside", "is damaged or not a KMZ", "is too large once unpacked", "uses a ZIP feature this app does not read".
+- **Saving** stays KML; a note once per KMZ that holds other files (icons, images): they are not kept.
+- **Privacy.** Read in the tab; nothing uploaded.
+- Not in scope: the viewer opening `.kmz` as an activity.
+- Tests: the reader on a KMZ fixture (deflated and stored entries) giving the same layers as its KML; no KML; a damaged archive; the size cap; an unsupported feature; a browser test dropping the KMZ fixture and reading its layers.
+
+#### AV-1502: Delete a Single Item Inside a Layer
+
+Dependencies: none
+
+GitHub issue #86. A file or a layer can be deleted, and picked lines from *Tracks*, but not one item of an opened layer.
+
+Acceptance criteria:
+- **A delete button on every item row** of an opened layer, for every kind (line, point, other), the trash icon the layer and file rows use, labelled `Delete <item name>` with the title "Delete item".
+- **One model operation.** It uses `deleteFeatures`: the item leaves the layer list, *Tracks*, the picks and the map. Deleting a layer's last item removes the layer, as `deleteFeatures` already does.
+- **Focus.** After a delete the focus moves to the next item's delete button, else the previous one's, else the layer's own delete button (else the file row's), so a keyboard reader is not dropped to the page's top.
+- No confirmation, as the page's other deletes.
+- Tests: the model (one item gone, the rest and their order kept, the last item removes the layer); the page (the button per kind, the focus); a browser test deleting a point and a line and saving the KML without them.
+
+#### AV-1503: An Elevation Chart for the KML Layers Page's Picked Tracks and the Route Builder's Route
+
+Dependencies: none
+
+GitHub issue #88. Neither page shows elevation.
+
+Acceptance criteria:
+- **One chart.** An elevation profile against distance in the reader's units, built on the viewer's chart code (`buildSeries`'s elevation series on a distance axis, `ActivityChart`), not a copy, with the totals under it: distance, climb, descent, highest, lowest (the viewer's climb rule where one exists).
+- **KML layers page.** With lines picked in *Tracks*, under the map: the picked lines in pick order, joined as *Join* follows them (`joinPieces`), each point's KML altitude as its elevation. Hover and keyboard on the chart show a marker at that place on the KML map (a new optional `KmlMap` marker prop).
+- **Route Builder.** Under the map: the draft (`draftToActivity`), updating with every edit; the same hover marker on the map (the builder's `ActivityMap` `marker`).
+- **No elevation.** Where no point has an altitude, or every altitude is 0 (as Google My Maps writes it), the chart's place says "These lines have no elevation" (KML) / "This route has no elevation" (builder) instead of a flat line. Where some points have one, what is there is charted and gaps are gaps.
+- **No online lookup.** Only the altitudes the file or draft holds; no elevation service.
+- **Accessibility.** A text summary of the figures for screen readers; the chart's keyboard cursor.
+- Tests: the profile of a known line (distance, climb, descent, extremes); no altitude; all zeros; gaps; the KML page charting picked lines; the builder charting a draft and updating on an edit; browser tests on both pages.
+
+#### AV-1504: Send the Picked Tracks to the Route Builder
+
+Dependencies: AV-1503
+
+GitHub issue #87. Picked lines can be joined, split or deleted on the KML layers page, not edited as a route.
+
+Acceptance criteria:
+- **"Open in Route Builder"** in *Tracks*, enabled with at least one line picked.
+- **One track.** The picked lines in pick order, joined as *Join* does (`joinPieces`), each altitude kept as elevation, as one `Activity` (the same conversion AV-1503's chart uses), named after the first line (or "<first> and N more").
+- **Hand-over.** Through the Route Builder's own import (`useRouteDraftStore().importTrack`), then navigation to `/route-builder`. If a draft is already open, a dialog asks first: *Replace the draft*, *Add to the end of the draft* (the store's append), or *Cancel*. Replacing goes through the store (`clear`/new draft), not around it.
+- **The KML page is unchanged** by the hand-over (its project and picks stay in the page's state while it is mounted; leaving the page loses them as today, and the button's help text says the page's work is not kept).
+- **Route Builder.** The route arrives as an imported route (its source labelled "KML layers"), editable and exportable as any other, with AV-1503's chart.
+- Tests: picked lines to one activity (order, reversal, altitude kept, none); replace, append and cancel; a browser test picking two lines, opening them in the Route Builder and reading the route's distance and chart.
