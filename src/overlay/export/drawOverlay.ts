@@ -11,7 +11,7 @@ import { FIGURE_MIN_TOP_EMS, figureLayout, haloShadow } from '../figureLayout';
 import { fontStack } from '../fonts';
 import { drawShape } from '../shapes';
 import { createInsetModels } from '../insetCamera';
-import { drawInset, drawInsetBorder, drawInsetGates, insetPath, type InsetMapSource } from './drawInset';
+import { drawInset, drawInsetBorder, drawInsetGates, drawInsetGhost, insetPath, type InsetMapSource } from './drawInset';
 
 import { extractRoute } from '../routeImage';
 import { layoutStillText, stillValue, type PlannedStillItem } from '../staticImage';
@@ -491,6 +491,8 @@ export function createOverlayRenderer(input: OverlayRendererInput): OverlayRende
           if (moment) drawInset(ctx, inset, ready, em, moment, options?.maps);
           // AV-1304 (TD-112). The timing lines, across the route; not with a privacy trim, which would show where a hidden end is.
           if (moment && inset.setting.gates && timeline.lapLines && !template.privacyTrim) drawInsetGates(ctx, inset, ready, moment, timeline.lapLines);
+          // AV-1305 (TD-113). The best lap's ghost; not with a privacy trim either.
+          if (moment && inset.setting.ghost && sample.lap?.ghost && !template.privacyTrim) drawInsetGhost(ctx, inset, moment, sample.lap.ghost);
           drawInsetBorder(ctx, inset, box, em, Math.min(width, height));
         } else if (component.type === 'routeInset') {
           drawRoute(ctx, box, ready, sample);

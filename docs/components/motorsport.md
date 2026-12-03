@@ -282,3 +282,12 @@ export const draw: ComponentDraw<LapDeltaProps> = (ctx, props) => {
   ctx.restore();
 };
 ```
+
+## Lap comparison (an entry of the Add list)
+
+*Lap comparison* (`motorsport.lap-comparison`, AV-1305, TD-113) is not a component of its own: it adds two, a [delta bar](#delta-bar-lapdelta) and
+the route inset with the timing lines marked and *Ghost of the best lap* on (`routeInset: { gates: true, ghost: true }`), the bar over the map
+on the left, or beside it in a strip too short to stack. Each is an ordinary component afterwards, edited and deleted on its own. It is offered
+where the laps are timed and the activity has a route. The ghost is the app's drawing, not a prop of the contract: see
+[along the route](along-the-route.md).
+

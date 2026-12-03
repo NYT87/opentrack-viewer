@@ -177,3 +177,8 @@ export function timeFileLaps(samples: TimingSample[], laps: ActivityLap[]): Timi
  * interaction store's `selectedLapIndex`); their numbers start here so they never meet a file lap's.
  */
 export const TIMED_LAP_BASE = 100_000;
+
+/** "Lap 3", "Run 1", "Out lap": how a lap is named in the list, the comparison and its legend (AV-1305). */
+export function lapName(lap: Pick<TimedLap, 'kind' | 'number'>): string {
+  return lap.kind === 'out' ? 'Out lap' : lap.kind === 'in' ? 'In lap' : `${lap.kind === 'run' ? 'Run' : 'Lap'} ${lap.number}`;
+}

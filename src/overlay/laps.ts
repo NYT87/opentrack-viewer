@@ -1,6 +1,7 @@
 import type { Activity } from '../domain/activity';
 import { countedCrossings, timingSamples } from '../domain/laps/crossings';
-import { lapTrace, predictiveDelta, type LapTrace } from '../domain/laps/delta';
+import { comparisonLap, positionAt, type ComparisonLap } from '../domain/laps/compare';
+import { interpolate, lapTrace, predictiveDelta, type LapTrace } from '../domain/laps/delta';
 import { findSavedSetFor, type SavedLineSet } from '../domain/laps/savedLines';
 import { fileLaps, timeFileLaps, timeLaps, type LapKind, type TimedLap, type TimingLines } from '../domain/laps/timing';
 
@@ -10,8 +11,8 @@ import { fileLaps, timeFileLaps, timeLaps, type LapKind, type TimedLap, type Tim
  * export worker carries the source (`OverlayLapSource`) and the worker times the laps itself, the same
  * way the page does; the layout file never holds it.
  *
- * AV-1305 (the next task) compares two laps: `createLapModel` keeps the timed laps and their traces by
- * position, which is what it will want.
+ * AV-1305 (TD-113) compares two laps: `createLapModel` keeps the timed laps and their traces by position,
+ * and says where the best lap so far was at the distance the lap in progress has reached (the route inset's ghost).
  */
 
 /** Where an overlay's laps come from: the file's own, or lines (the viewer's, or a saved set). */
@@ -93,6 +94,11 @@ export interface OverlayLapMoment {
   sectorCount: number;
   /** Where this lap is heading against the best lap so far; absent on the first timed lap, an out or in lap, or a lap with a gap. */
   delta?: { gapSeconds: number; predictedSeconds: number };
+  /**
+   * AV-1305 (TD-113). Where the best lap so far was at the distance this lap has reached, for the route inset's *Ghost of
+   * the best lap*; absent where `delta` is (the first timed lap, an out or in lap, a lap with a gap).
+   */
+  ghost?: { lat: number; lon: number };
 }
 
 export interface OverlayLapModel {
@@ -152,6 +158,16 @@ export function createLapModel(activity: Activity, source: OverlayLapSource): Ov
     return traces.get(position);
   };
 
+  // The best lap's points, to place the ghost: built when a moment first needs one.
+  const ghostLaps = new Map<number, ComparisonLap | undefined>();
+  const ghostLap = (position: number) => {
+    if (!ghostLaps.has(position)) {
+      const lap = laps[position]!;
+      ghostLaps.set(position, comparisonLap(samples, activity.points, lap.startMs, lap.endMs));
+    }
+    return ghostLaps.get(position);
+  };
+
   const momentAt = (ms: number): OverlayLapMoment | undefined => {
     if (!Number.isFinite(ms)) return undefined;
     // The last lap that has begun by now; the next one's start is this one's end, so the later takes the instant.
@@ -194,6 +210,12 @@ export function createLapModel(activity: Activity, source: OverlayLapSource): Ov
       // The trace counts from the first fix when the lap began before it (a file's lap).
       const delta = mine && reference ? predictiveDelta(mine, (ms - Math.max(lap.startMs, samples[0]!.time)) / 1000, reference) : undefined;
       if (delta) moment.delta = { gapSeconds: delta.gapSeconds, predictedSeconds: delta.predictedSeconds };
+      if (mine && reference) {
+        const elapsed = Math.min(Math.max((ms - Math.max(lap.startMs, samples[0]!.time)) / 1000, 0), mine.seconds.at(-1)!);
+        const ahead = ghostLap(bestAt);
+        const ghost = ahead && positionAt(ahead, interpolate(mine.seconds, mine.meters, elapsed));
+        if (ghost) moment.ghost = ghost;
+      }
     }
     return moment;
   };

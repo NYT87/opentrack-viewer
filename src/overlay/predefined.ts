@@ -158,6 +158,26 @@ const trackMap: Build = (template, size, timeline, units) => {
   return [{ ...inset, routeInset: { ...DEFAULT_ROUTE_INSET, gates: true } }];
 };
 
+/**
+ * AV-1305 (TD-113). Lap comparison: the delta bar over the track map, the map with the timing lines marked and the ghost of
+ * the best lap on. Two components, the delta bar first (the one selected after adding), each as the Add list would make it.
+ */
+const lapComparison: Build = (template, size, timeline, units) => {
+  const [delta] = plain('lapDelta')(template, size, timeline, units);
+  const [map] = trackMap(canvasTemplate([...template.components, delta!]), size, timeline, units);
+  const aspect = size.width / size.height;
+  // A square 30 % of the frame's height (or of its width, in portrait), a gap below the delta bar on the same margin.
+  const width = Math.min(0.3, 0.3 / aspect);
+  const below = delta!.rect.y + delta!.rect.height + 0.02;
+  map!.rect =
+    below + width * aspect <= 1
+      ? normalizeRect({ ...map!.rect, x: delta!.rect.x, y: below, width, height: width * aspect })
+      : // A strip has no room under it: the map goes beside the bar, the height of the frame less its margins.
+        normalizeRect({ ...map!.rect, x: delta!.rect.x + delta!.rect.width + 0.012, y: delta!.rect.y, width: (1 - 2 * delta!.rect.y) / aspect, height: 1 - 2 * delta!.rect.y });
+  map!.routeInset = { ...map!.routeInset!, ghost: true };
+  return [delta!, map!];
+};
+
 export const PREDEFINED_ENTRIES: readonly PredefinedEntry[] = [
   // Cycling
   { id: 'cycling.speed', name: 'Speed', sport: 'cycling', needs: ['metric:speed'], missing: METRIC_MISSING.speed, build: figure('metric:speed', { smoothing: 2 }) },
@@ -196,6 +216,7 @@ export const PREDEFINED_ENTRIES: readonly PredefinedEntry[] = [
   { id: 'motorsport.lap-timer', name: 'Lap timer', sport: 'motorsport', needs: [ID_LAPS], missing: LAPS_MISSING, build: plain('lapTimer') },
   { id: 'motorsport.sector-times', name: 'Sector times', sport: 'motorsport', needs: [ID_LAPS, ID_LAP_SECTORS], missing: SECTORS_MISSING, build: plain('sectorTimes') },
   { id: 'motorsport.delta', name: 'Delta bar', sport: 'motorsport', needs: [ID_LAPS], missing: LAPS_MISSING, build: plain('lapDelta') },
+  { id: 'motorsport.lap-comparison', name: 'Lap comparison', sport: 'motorsport', needs: [ID_LAPS, 'route'], missing: LAPS_MISSING, build: lapComparison },
   { id: 'motorsport.track-map', name: 'Track map', sport: 'motorsport', needs: ['route'], missing: NO_ROUTE, build: trackMap },
   // Any sport
   { id: 'any.speed-chart', name: 'Speed against time', sport: 'any', needs: ['metric:speed'], missing: METRIC_MISSING.speed, build: plain('chart:speed') },

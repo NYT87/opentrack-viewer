@@ -35,6 +35,12 @@ at a zoom, turn heading up, be round or sit on a map, but `route` here is always
 before, so a component of your own draws the same route as it did and sees nothing of a map or a camera. (Its camera is
 `src/overlay/insetCamera.ts`, and its projection is Web Mercator with 512-pixel tiles, MapLibre's.)
 
+The inset's *Ghost of the best lap* (`routeInset.ghost`, AV-1305, TD-113) is the app's too, and a component of your own is given nothing of
+it: where the laps are timed, the renderer draws a hollow ring at the place the best lap so far was at the same distance along the lap as the
+lap in progress has reached (not at the same time, so it sits beside the marker, apart by how the two laps' lines differ, rather than
+ahead of or behind it). The ring is not drawn on the first timed lap, on an out or an in lap, for a log with no laps, or under a privacy trim, which
+cuts the drawing it would be placed on. It is ticked in the inset's editor, and the *Lap comparison* entry of the Add list turns it on.
+
 A progress bar needs only `progress`. A route inset is not drawn where the activity has no position at
 the moment shown, and an elevation profile not where it has no elevation.
 

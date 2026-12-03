@@ -423,4 +423,30 @@ describe('the motorsport starting layout (AV-1304)', () => {
     expect(predefinedAvailability(entry('motorsport.lap-timer'), noSectors)).toBe(true);
     expect(predefinedAvailability(entry('motorsport.sector-times'), noSectors)).toBe(false);
   });
+
+  it('adds a Lap comparison: the delta bar and the track map with the timing lines and the ghost, inside the frame, apart', () => {
+    const entry = predefinedEntry('motorsport.lap-comparison')!;
+    expect(entry.name).toBe('Lap comparison');
+    expect(predefinedAvailability(entry, timelineWith())).toBe(true);
+    expect(predefinedAvailability(entry, timelineWith([], false))).toBe(false);
+    for (const size of [...SIZES, { width: 1440, height: 1080 }, { width: 1080, height: 1350 }]) {
+      const label = `${size.width}x${size.height}`;
+      const [delta, map, ...rest] = entry.build(canvasTemplate([]), size, timelineWith());
+      expect(rest, label).toEqual([]);
+      expect(delta!.type, label).toBe('lapDelta');
+      expect(map!.type, label).toBe('routeInset');
+      expect(map!.routeInset, label).toMatchObject({ gates: true, ghost: true });
+      expect(new Set([delta!.id, map!.id]).size, label).toBe(2);
+      for (const { rect } of [delta!, map!]) {
+        expect(rect.x + rect.width, label).toBeLessThanOrEqual(1 + 1e-9);
+        expect(rect.y + rect.height, label).toBeLessThanOrEqual(1 + 1e-9);
+      }
+      expect(overlaps(delta!.rect, map!.rect), label).toBe(false);
+      const template = canvasTemplate([delta!, map!]);
+      expect(parseOverlayTemplate(serializeOverlayTemplate(template)), label).toEqual({ ok: true, template, warnings: [] });
+    }
+    // Added from the list it is both, with the delta bar the one selected.
+    const added = newCanvasComponents(canvasTemplate([]), 'predefined:motorsport.lap-comparison', SIZES[0]!, timelineWith());
+    expect(added.map((component) => component.type)).toEqual(['lapDelta', 'routeInset']);
+  });
 });

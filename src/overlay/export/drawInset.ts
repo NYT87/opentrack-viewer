@@ -170,6 +170,28 @@ export function drawInsetGates(ctx: OverlayContext2D, model: InsetComponentModel
   }
 }
 
+/**
+ * AV-1305 (TD-113). The ghost of the best lap: a hollow marker where the best lap so far was at the distance the lap in
+ * progress has reached, in the inset's own projection. A ring (white over black, so it reads on any map) with nothing in
+ * it, the size of the marker, so the two never read as one.
+ */
+export function drawInsetGhost(ctx: OverlayContext2D, model: InsetComponentModel, moment: InsetMoment, ghost: { lat: number; lon: number }): void {
+  const { frame } = model;
+  const projection = createInsetProjection(moment.camera, frame.w, frame.h, model.scale);
+  const [x, y] = projection.project(ghost.lon, ghost.lat);
+  const side = Math.min(frame.w, frame.h);
+  const radius = Math.max(2, 0.05 * side);
+  const width = Math.max(1.5, 0.014 * side);
+  ctx.beginPath();
+  ctx.arc(frame.x + x, frame.y + y, radius, 0, Math.PI * 2);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = width * 2;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+
 /** The border, drawn last and over everything, on the shape's own edge. */
 export function drawInsetBorder(ctx: OverlayContext2D, model: InsetComponentModel, box: InsetBox, em: number, frameSide: number): void {
   const { border } = model.setting;

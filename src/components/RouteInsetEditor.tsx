@@ -183,6 +183,27 @@ export function RouteInsetEditor({
           : 'The start/finish and sector lines the laps are timed by, drawn across the route. The file’s own laps have no lines to draw.'}
       </p>
 
+      <label className="overlay-controls__choice">
+        <input
+          type="checkbox"
+          checked={setting.ghost === true}
+          onChange={(event) =>
+            onChange((current) => {
+              const next = { ...routeInsetOf(current.routeInset) };
+              if (event.target.checked) next.ghost = true;
+              else delete next.ghost;
+              return { ...current, routeInset: next };
+            })
+          }
+        />
+        <span>Ghost of the best lap</span>
+      </label>
+      <p className="overlay-controls__hint">
+        {trimmed
+          ? 'The ghost is not drawn while a privacy trim is set: it would show part of the hidden route.'
+          : 'A hollow marker where the best lap so far was at this distance into the lap. None on the first timed lap, or on an out or in lap.'}
+      </p>
+
       {!host && (
         <fieldset className="overlay-controls__group route-inset__map">
           <legend>Map</legend>

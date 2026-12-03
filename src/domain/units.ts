@@ -233,3 +233,9 @@ export function formatFileSize(bytes: number | undefined): string {
   if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
   return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
+
+/** "+0.42 s" or "-0.42 s", the sign always said (AV-1303). */
+export function formatGap(seconds: number): string {
+  const rounded = Math.round(seconds * 100) / 100;
+  return `${rounded > 0 ? '+' : rounded < 0 ? '-' : '±'}${Math.abs(rounded).toFixed(2)} s`;
+}

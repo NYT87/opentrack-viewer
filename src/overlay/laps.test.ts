@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createLapModel, resolveOverlayLapSource } from './laps';
 import { buildOverlayTimeline } from './timeline';
-import { MOTORSPORT_LINES, NORTH_LINE, T0, motorsportRun } from '../test/helpers/lapRoute';
+import { MOTORSPORT_LINES, NORTH_LINE, T0, motorsportRun, onCircle } from '../test/helpers/lapRoute';
 import type { Activity } from '../domain/activity';
 
 const lines = { kind: 'lines' as const, lines: MOTORSPORT_LINES };
@@ -121,5 +121,30 @@ describe('the file’s laps (AV-1304)', () => {
   it('does not take the viewer’s lines for one that times no lap', () => {
     const point: typeof MOTORSPORT_LINES = { mode: 'pointToPoint' as never, start: NORTH_LINE, sectors: [] } as never;
     expect(resolveOverlayLapSource(ride, { chosen: 'lines', lines: point, saved }).from).toBe('saved');
+  });
+});
+
+describe('the ghost of the best lap (AV-1305, TD-113)', () => {
+  const [, first, second] = model.laps;
+  const metersBetween = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
+    Math.hypot((a.lat - b.lat) * 111_320, (a.lon - b.lon) * 111_320 * Math.cos((40 * Math.PI) / 180));
+
+  it('is where the best lap so far was at the distance this lap has reached, not at the same time', () => {
+    // Four seconds into the quicker lap 2 (22 m/s, 88 m round the circle); the best so far is lap 1 (18 m/s).
+    const ghost = model.momentAt(second!.startMs + 4000)!.ghost!;
+    expect(metersBetween(ghost, onCircle(88 / 80))).toBeLessThan(1.5);
+    // Where lap 1 was four seconds in (72 m) is a different place, 16 m away round the circle.
+    expect(metersBetween(ghost, onCircle(72 / 80))).toBeGreaterThan(10);
+  });
+
+  it('is absent on the first timed lap, an out lap and an untimed moment, and moves with the lap', () => {
+    expect(model.momentAt(first!.startMs + 4000)!.ghost).toBeUndefined();
+    expect(model.momentAt(T0 + 1000)!.ghost).toBeUndefined();
+    expect(model.momentAt(T0 - 1000)).toBeUndefined();
+    const early = model.momentAt(second!.startMs + 2000)!.ghost!;
+    const later = model.momentAt(second!.startMs + 8000)!.ghost!;
+    expect(metersBetween(early, later)).toBeGreaterThan(50);
+    // At the lap's end the ghost is at the best lap's finish line: the lap's start.
+    expect(metersBetween(model.momentAt(second!.endMs - 1)!.ghost!, onCircle(0))).toBeLessThan(6);
   });
 });

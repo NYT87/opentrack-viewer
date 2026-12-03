@@ -328,3 +328,46 @@ describe('a route inset that marks the timing lines (AV-1304, TD-112)', () => {
     expect(marks({ gates: true }, { laps: lines, trim: { start: 0.1, end: 0 } })).toEqual(none);
   });
 });
+
+describe('a route inset with the ghost of the best lap (AV-1305, TD-113)', () => {
+  // Lap 2 is driven 20 m north of lap 1's line, so the ghost (where lap 1 was at this distance) is off the car.
+  const base = motorsportRun();
+  const lapTwoFrom = base.points[0]!.time!.getTime() + 35_000;
+  const ride = {
+    ...base,
+    points: base.points.map((point) => (point.time!.getTime() >= lapTwoFrom ? { ...point, lat: point.lat! + 20 / 111_320 } : point)),
+  };
+  const span = (ride.points.at(-1)!.time!.getTime() - ride.points[0]!.time!.getTime()) / 1000;
+  const lines: OverlayLapSource = { kind: 'lines', lines: { ...MOTORSPORT_LINES } };
+  const rings = (setting: object, options: { seconds: number; laps?: OverlayLapSource; trim?: OverlayTemplate['privacyTrim'] }) => {
+    const timeline = buildOverlayTimeline(ride, { video: { durationSeconds: span }, laps: options.laps });
+    const rec = recorder();
+    createOverlayRenderer({ template: templateOf(insetComponent(parsed(setting)), options.trim), timeline, activity: ride, units: 'metric', ...T }).drawFrame(rec.ctx, options.seconds);
+    // The ghost is an arc that is stroked and never filled; the car is the arc that is filled.
+    const arcs = rec.calls.filter((call) => call.op === 'arc');
+    const car = rec.calls.filter((call) => call.op === 'fill').length;
+    const ghosts = rec.calls.flatMap((call, k) => (call.op === 'arc' && rec.calls[k + 1]?.op === 'stroke' && rec.calls[k + 1]!.stroke === '#000000' ? [call] : []));
+    return { arcs, ghosts, car };
+  };
+
+  it('draws a hollow ring at the best lap’s place for this distance, apart from the car, only when asked', () => {
+    const second = 45;
+    const on = rings({ ghost: true }, { seconds: second, laps: lines });
+    expect(on.ghosts).toHaveLength(1);
+    const off = rings({}, { seconds: second, laps: lines });
+    expect(off.ghosts).toHaveLength(0);
+    // The car's marker is the same arc with or without; the ring is one more, and lies south of it (lap 2 is 20 m north).
+    expect(on.arcs.length).toBe(off.arcs.length + 1);
+    const car = off.arcs.at(-1)!.args as number[];
+    const ring = on.ghosts[0]!.args as number[];
+    expect(ring[1]! - car[1]!).toBeGreaterThan(1);
+    expect(Math.abs(ring[0]! - car[0]!)).toBeLessThan(ring[1]! - car[1]!);
+  });
+
+  it('draws none on the first timed lap, for the file’s laps, with no laps or under a privacy trim', () => {
+    expect(rings({ ghost: true }, { seconds: 20, laps: lines }).ghosts).toHaveLength(0);
+    expect(rings({ ghost: true }, { seconds: 45, laps: { kind: 'file' } }).ghosts).toHaveLength(0);
+    expect(rings({ ghost: true }, { seconds: 45 }).ghosts).toHaveLength(0);
+    expect(rings({ ghost: true }, { seconds: 45, laps: lines, trim: { start: 0.1, end: 0 } }).ghosts).toHaveLength(0);
+  });
+});

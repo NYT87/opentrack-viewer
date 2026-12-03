@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LapTimingPanel, formatGap, formatLapTime, formatPrecision } from './LapTimingPanel';
 import { useLapTiming } from './useLapTiming';
+import { useLapComparison } from './useLapComparison';
 import type { Activity } from '../domain/activity';
 import { TIMING_LINES_STORAGE_KEY } from '../domain/laps/savedLines';
 import { useInteractionStore } from '../state/interactionStore';
@@ -11,7 +12,8 @@ import { EAST_LINE, NORTH_LINE, SOUTH_LINE, T0, activityFromSamples, circuitSamp
 
 function Harness({ activity }: { activity: Activity }) {
   const timing = useLapTiming(activity);
-  return <LapTimingPanel key={activity.id} timing={timing} />;
+  const comparison = useLapComparison(activity, timing);
+  return <LapTimingPanel key={activity.id} timing={timing} comparison={comparison} />;
 }
 
 const samples = circuitSamples({ speeds: [20, 21, 19.2] });
