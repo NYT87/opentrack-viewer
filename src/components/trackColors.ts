@@ -14,6 +14,9 @@ export const PALETTE_GRADIENT = `linear-gradient(to right, ${COLOR_BY_PALETTE.jo
 const bin = (value: number, min: number, max: number) =>
   Math.min(COLOR_BY_PALETTE.length - 1, Math.max(0, Math.floor(((value - min) / (max - min)) * COLOR_BY_PALETTE.length)));
 
+/** AV-1402. The palette's colour for a value between `min` and `max` (the same bands the map's speed colouring uses). */
+export const paletteColor = (value: number, min: number, max: number): string => COLOR_BY_PALETTE[bin(value, min, max)]!;
+
 /**
  * Stretches of one colour from places with a value each: a stretch goes on while the value stays in one band of
  * the palette and ends at a gap (`undefined`, or a new `segment`). Each stretch starts where the last one ended,

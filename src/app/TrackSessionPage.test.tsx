@@ -46,12 +46,12 @@ const startLine = () =>
     store.placePoint(NORTH_LINE.b);
   });
 /** The page with the motorsport run open and its start line drawn: three timed laps, lap 2 the quickest. */
-async function openRun(activity = motorsportRun()) {
+async function openRun(activity = motorsportRun(), chart = 'RPM chart along the lap') {
   act(() => useTrackSessionStore.getState().setActivity(activity));
   renderPage();
   await screen.findByRole('region', { name: 'Lap timing' });
   startLine();
-  await screen.findByRole('region', { name: 'RPM chart along the lap' });
+  await screen.findByRole('region', { name: chart });
   // The lazy map is up; its style loads, and the layers and sources go in.
   await waitFor(() => expect(FakeMap.instances).toHaveLength(1));
   act(() => FakeMap.instances[0]!.completeStyleLoad());
@@ -60,6 +60,25 @@ const mapSource = (id: string) => {
   const entry = FakeMap.instances.at(-1)?.sources.get(id);
   return (entry?.data as { features: { properties: Record<string, unknown>; geometry: { coordinates: unknown[] } }[] } | undefined)?.features ?? [];
 };
+/**
+ * AV-1402. Three laps of the circle at 20 m/s with two corners a lap (at a quarter and three quarters round, 8 m/s
+ * for 48 m), the speed recorded, a brake in bar and no G (derived from the speed and heading).
+ */
+function corneringRun() {
+  const slowAt = (theta: number) => {
+    const turn = ((theta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    return Math.abs(turn - Math.PI / 2) < 0.3 || Math.abs(turn - (3 * Math.PI) / 2) < 0.3 ? 8 : 20;
+  };
+  const samples = circuitSamples({ speeds: [20, 20, 20], speedAt: slowAt });
+  const base = activityFromSamples(samples, 'motorsport');
+  const points = base.points.map((point, i) => {
+    const next = samples[i + 1] ?? samples[i]!;
+    const here = samples[i]!;
+    const metres = Math.hypot((next.lat - here.lat) * 111_320, (next.lon - here.lon) * 111_320 * Math.cos((40 * Math.PI) / 180));
+    return { ...point, speedMetersPerSecond: metres * 10 };
+  });
+  return { ...base, points };
+}
 const slider = (name: string) => screen.getByRole('slider', { name });
 
 beforeEach(() => {
@@ -333,5 +352,131 @@ describe('a file with no timed route (AV-1401)', () => {
     expect(screen.getByTestId('no-timed-route')).toHaveTextContent('positions but no times');
     expect(screen.queryByRole('region', { name: 'Lap timing' })).toBeNull();
     await waitFor(() => expect(FakeMap.instances).toHaveLength(1));
+  });
+});
+
+describe('the corners (AV-1402)', () => {
+  const corners = () => screen.getByRole('region', { name: 'Corners' });
+
+  it('lists the corners of the charted lap with their figures, in the reader\'s units', async () => {
+    await openRun(corneringRun(), 'Speed chart along the lap');
+    const table = within(corners()).getByRole('table');
+    expect(within(table).getByRole('button', { name: 'Corner 1' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(table).getByRole('button', { name: 'Corner 2' })).toBeInTheDocument();
+    expect(within(table).queryByRole('button', { name: 'Corner 3' })).toBeNull();
+    expect(within(table).getByRole('columnheader', { name: 'Minimum speed' })).toBeInTheDocument();
+    // 8 m/s is 28.8 km/h at the floor of each corner, and the derived G gives each a braking point.
+    expect(table).toHaveTextContent(/2[89]\.\d km\/h/);
+    expect(table).toHaveTextContent(/\d+ m\d+/);
+    act(() => useInteractionStore.setState({ unitSystem: 'imperial' }));
+    expect(table).toHaveTextContent(/1[78]\.\d mph/);
+  });
+
+  it('zooms the charts and the map to a picked corner, and Whole lap, another lap or a comparison clears it', async () => {
+    await openRun(corneringRun(), 'Speed chart along the lap');
+    const speed = () => slider('Speed, by distance along the lap');
+    const whole = Number(speed().getAttribute('aria-valuemax'));
+    expect(speed()).toHaveAttribute('aria-valuemin', '0');
+    expect(mapSource('activity-focus')).toHaveLength(0);
+
+    await userEvent.click(within(corners()).getByRole('button', { name: 'Corner 2' }));
+    expect(within(corners()).getByRole('button', { name: 'Corner 2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(corners()).getByRole('button', { name: 'Whole lap' })).toHaveAttribute('aria-pressed', 'false');
+    const from = Number(speed().getAttribute('aria-valuemin'));
+    const to = Number(speed().getAttribute('aria-valuemax'));
+    expect(from).toBeGreaterThan(whole / 2 - 60);
+    expect(to).toBeLessThan(whole);
+    expect(to - from).toBeLessThan(whole / 2);
+    expect(screen.getByTestId('corner-zoom-note')).toHaveTextContent('Zoomed to corner 2');
+    await waitFor(() => expect(mapSource('activity-focus').length).toBeGreaterThan(0));
+    // The shared cursor works inside the stretch, from its ends.
+    speed().focus();
+    await userEvent.keyboard('{Home}');
+    expect(speed()).toHaveAttribute('aria-valuenow', String(from));
+    await userEvent.keyboard('{End}');
+    expect(speed()).toHaveAttribute('aria-valuenow', String(to));
+
+    await userEvent.click(within(corners()).getByRole('button', { name: 'Whole lap' }));
+    expect(speed()).toHaveAttribute('aria-valuemin', '0');
+    expect(speed()).toHaveAttribute('aria-valuemax', String(whole));
+    await waitFor(() => expect(mapSource('activity-focus')).toHaveLength(0));
+    expect(screen.queryByTestId('corner-zoom-note')).toBeNull();
+
+    // Picking another lap clears a pick, and so does opening a comparison.
+    await userEvent.click(within(corners()).getByRole('button', { name: 'Corner 1' }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'Lap timing' })).getByRole('button', { name: 'Highlight lap 1' }));
+    expect(within(corners()).getByRole('button', { name: 'Corner 1' })).toHaveAttribute('aria-pressed', 'false');
+    expect(speed()).toHaveAttribute('aria-valuemin', '0');
+    await userEvent.click(within(corners()).getByRole('button', { name: 'Corner 1' }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'Lap timing' })).getByRole('button', { name: 'Compare laps' }));
+    expect(within(corners()).getByRole('button', { name: 'Corner 1' })).toHaveAttribute('aria-pressed', 'false');
+    // Two laps: each corner has the reference's row, the compared lap's and the difference.
+    expect(within(corners()).getAllByRole('rowheader', { name: 'Difference' })).toHaveLength(2);
+  });
+
+  it('says so where the lap has no speed', async () => {
+    await openRun();
+    expect(within(corners()).queryByRole('table')).toBeNull();
+    expect(screen.getByTestId('no-corners')).toHaveTextContent('No speed along this lap to find corners by.');
+  });
+
+  it('says so where the speed has no corner in it', async () => {
+    const activity = corneringRun();
+    await openRun({ ...activity, points: activity.points.map((point) => ({ ...point, speedMetersPerSecond: 20 })) }, 'Speed chart along the lap');
+    expect(screen.getByTestId('no-corners')).toHaveTextContent('No corner found on this lap');
+  });
+});
+
+describe('the G-G diagram (AV-1402)', () => {
+  it('shows a recorded G as a plot with its figures, the outline only while comparing, and the cursor ringed', async () => {
+    await openRun();
+    const section = screen.getByRole('region', { name: 'G-G diagram' });
+    expect(within(section).getByRole('heading', { name: 'G-G diagram' })).toBeInTheDocument();
+    expect(within(section).getByRole('img', { name: /Lap 2 \(best\) as points, plotted to 1 g from the centre\. Lap 2 \(best\): braking 0\.80 g, acceleration 0\.80 g, cornering 1\.00 g/ })).toBeInTheDocument();
+    expect(within(section).getByRole('list', { name: 'Largest G of each lap shown' })).toHaveTextContent('Lap 2 (best): braking');
+    expect(within(section).queryByTestId('gg-outline')).toBeNull();
+    expect(within(section).queryByTestId('gg-cursor')).toBeNull();
+
+    slider('RPM, by distance along the lap').focus();
+    await userEvent.keyboard('{End}');
+    expect(within(section).getByTestId('gg-cursor')).toBeInTheDocument();
+    expect(within(section).getByTestId('gg-cursor-note')).toHaveTextContent(/At the cursor: lateral [+-]\d\.\d{2} g, longitudinal/);
+
+    await userEvent.click(within(screen.getByRole('region', { name: 'Lap timing' })).getByRole('button', { name: 'Compare laps' }));
+    expect(within(section).getByRole('img', { name: /as points, Lap 2 \(best\) as the outline/ })).toBeInTheDocument();
+    expect(within(section).getByTestId('gg-outline')).toBeInTheDocument();
+    expect(within(section).getByRole('list', { name: 'Largest G of each lap shown' }).children).toHaveLength(2);
+  });
+
+  it('says (derived) in the title when the G is worked out from speed and heading, and shades by speed', async () => {
+    await openRun(corneringRun(), 'Speed chart along the lap');
+    const section = screen.getByRole('region', { name: 'G-G diagram' });
+    expect(within(section).getByRole('heading', { name: 'G-G diagram (derived)' })).toBeInTheDocument();
+    expect(section).toHaveTextContent(/Points shaded by speed, from \d+ km\/h \(blue, slow\) to \d+ km\/h \(red, fast\)/);
+  });
+
+  it('derives the G of a file that records none, so a located and timed one always has a diagram', async () => {
+    await openRun(motorsportRun(['lateralG', 'longitudinalG']));
+    expect(within(screen.getByRole('region', { name: 'G-G diagram' })).getByRole('heading', { name: 'G-G diagram (derived)' })).toBeInTheDocument();
+  });
+});
+
+describe('the sector grid (AV-1402)', () => {
+  it('is left out until there are sector lines, then lists each timed lap with its gaps and the theoretical best', async () => {
+    await openRun();
+    expect(screen.queryByRole('region', { name: 'Sector grid' })).toBeNull();
+    act(() => {
+      const store = useLapTimingStore.getState();
+      store.beginDraw('sector:0');
+      store.placePoint({ lat: 40, lon: -3 });
+      store.placePoint({ lat: 39.9988, lon: -3 });
+    });
+    const grid = await screen.findByRole('region', { name: 'Sector grid' });
+    const table = within(grid).getByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Sector 2' })).toBeInTheDocument();
+    expect(within(table).getByRole('rowheader', { name: 'Theoretical best' })).toBeInTheDocument();
+    // The best of each sector is said in words, the others carry a signed gap.
+    expect(within(table).getAllByText('best').length).toBeGreaterThan(0);
+    expect(table).toHaveTextContent(/\+\d\.\d{2}/);
   });
 });

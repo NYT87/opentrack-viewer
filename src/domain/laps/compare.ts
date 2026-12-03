@@ -181,6 +181,20 @@ export interface AlignOptions {
   derived?: { lateralG?: boolean; longitudinalG?: boolean };
 }
 
+/** AV-1402. The row nearest `meters` (rows rise in distance); undefined with none. */
+export function nearestRow(rows: ComparisonRow[], meters: number): ComparisonRow | undefined {
+  let lo = 0;
+  let hi = rows.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid]!.meters < meters) lo = mid + 1;
+    else hi = mid;
+  }
+  const before = rows[lo - 1];
+  const here = rows[lo];
+  return before && here && meters - before.meters < here.meters - meters ? before : here;
+}
+
 /**
  * Two laps by distance along the lap from the start crossing: at each step from 0 to the shorter
  * lap's length (a metre by default, wider for a long lap so there are at most 5000 rows), both laps'

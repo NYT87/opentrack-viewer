@@ -1977,6 +1977,24 @@ input[type='range'].privacy-trim__handle { appearance: none; -webkit-appearance:
 .track-session__colour .lap-compare__legend { padding: 0; }
 .track-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .track-legend__bar { display: inline-block; width: 120px; height: 8px; border-radius: 4px; }
+/* AV-1402 (TD-120). Corners, the G-G diagram and the sector grid. */
+.corners__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; }
+.corners__table caption { text-align: left; padding: 0 0 6px; caption-side: top; white-space: normal; }
+.corners__corner + .corners__corner th, .corners__corner + .corners__corner td { border-top: 2px solid var(--border); }
+.corners__corner tr + tr th, .corners__corner tr + tr td { border-top: 1px solid var(--border); }
+.corners__corner.is-selected td, .corners__corner.is-selected th { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.corners__difference td, .corners__difference th { font-weight: 600; }
+.track-session__analysis { display: grid; gap: 20px; min-width: 0; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+.gg { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.gg__svg { width: 100%; max-width: 440px; height: auto; align-self: center; }
+.gg__ring { fill: none; stroke: var(--border); stroke-width: 0.6; }
+.gg__axis { stroke: var(--border); stroke-width: 0.8; }
+.gg__label { fill: var(--text-muted); font-size: 6px; }
+.gg__outline { fill: none; stroke-width: 1.6; stroke-linejoin: round; }
+.gg__cursor { fill: none; stroke: var(--warn); stroke-width: 1.6; }
+.gg__summary { margin: 0; padding-left: 18px; font-size: var(--text-reading); }
+.sector-grid caption { text-align: left; padding: 0 0 6px; caption-side: top; white-space: normal; }
+.sector-grid__gap { color: var(--text-muted); }
 @media (max-width: 1100px) {
   .track-session__main.has-laps { grid-template-columns: minmax(0, 1fr); }
 }

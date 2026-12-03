@@ -85,10 +85,12 @@ function ComparisonChart({
   spec,
   comparison,
   units,
+  stretch,
 }: {
   spec: ChartSpec;
   comparison: ChartedLaps;
   units: UnitSystem;
+  stretch?: [number, number];
 }) {
   const single = !comparison.compared;
   const cursor = useLapTimingStore((state) => state.cursorMeters);
@@ -96,8 +98,15 @@ function ComparisonChart({
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const width = useMeasuredWidth(containerRef);
-  const { rows } = comparison.aligned;
-  const length = rows.at(-1)?.meters ?? 0;
+  const { rows: allRows } = comparison.aligned;
+  const lapLength = allRows.at(-1)?.meters ?? 0;
+  // AV-1402. A stretch of distance (a corner's) limits the rows and the x domain; an empty one is ignored.
+  const from = stretch ? Math.max(0, stretch[0]) : 0;
+  const length = stretch ? Math.min(lapLength, stretch[1]) : lapLength;
+  const zoomed = stretch !== undefined && length > from;
+  const lo = zoomed ? from : 0;
+  const hi = zoomed ? length : lapLength;
+  const rows = useMemo(() => (zoomed ? allRows.filter((row) => row.meters >= lo && row.meters <= hi) : allRows), [allRows, zoomed, lo, hi]);
 
   const drawn = useMemo(() => {
     const every = Math.max(1, Math.ceil(rows.length / MAX_DRAWN));
@@ -116,7 +125,7 @@ function ComparisonChart({
     return { min, max };
   }, [drawn, spec]);
 
-  const x = (meters: number) => PLOT.left + (length > 0 ? (meters / length) * (width - PLOT.left - PLOT.right) : 0);
+  const x = (meters: number) => PLOT.left + (hi > lo ? ((meters - lo) / (hi - lo)) * (width - PLOT.left - PLOT.right) : 0);
   const y = (value: number) => PLOT.top + (1 - (value - extent.min) / (extent.max - extent.min)) * (CHART_HEIGHT - PLOT.top - PLOT.bottom);
   const path = (which: 'reference' | 'compared') => {
     if (which === 'compared' && single) return '';
@@ -135,42 +144,43 @@ function ComparisonChart({
     return d;
   };
 
-  const step = rowStep(rows);
-  const active = cursor === undefined ? undefined : rowAt(rows, cursor);
+  const step = rowStep(allRows);
+  // A cursor outside the window is not on this stretch: no line, and the keys start from its edge.
+  const active = cursor === undefined || cursor < lo - step / 2 || cursor > hi + step / 2 ? undefined : rowAt(allRows, Math.min(hi, Math.max(lo, cursor)));
   const metersAtClientX = useCallback(
     (clientX: number) => {
       const rect = svgRef.current?.getBoundingClientRect();
       if (!rect || rect.width === 0) return undefined;
       const inner = rect.width - PLOT.left - PLOT.right;
-      return Math.min(length, Math.max(0, ((clientX - rect.left - PLOT.left) / inner) * length));
+      return Math.min(hi, Math.max(lo, lo + ((clientX - rect.left - PLOT.left) / inner) * (hi - lo)));
     },
-    [length],
+    [lo, hi],
   );
   const onKeyDown = (event: React.KeyboardEvent<SVGSVGElement>) => {
     const current = active?.meters;
-    const page = Math.max(step, length * PAGE_SHARE);
-    const moved = (to: number) => Math.min(length, Math.max(0, to));
+    const page = Math.max(step, (hi - lo) * PAGE_SHARE);
+    const moved = (to: number) => Math.min(hi, Math.max(lo, to));
     let next: number | undefined;
     switch (event.key) {
       case 'ArrowRight':
       case 'ArrowUp':
-        next = current === undefined ? 0 : moved(current + step);
+        next = current === undefined ? lo : moved(current + step);
         break;
       case 'ArrowLeft':
       case 'ArrowDown':
-        next = current === undefined ? length : moved(current - step);
+        next = current === undefined ? hi : moved(current - step);
         break;
       case 'PageUp':
-        next = moved((current ?? 0) + page);
+        next = moved((current ?? lo) + page);
         break;
       case 'PageDown':
-        next = moved((current ?? length) - page);
+        next = moved((current ?? hi) - page);
         break;
       case 'Home':
-        next = 0;
+        next = lo;
         break;
       case 'End':
-        next = length;
+        next = hi;
         break;
       case 'Escape':
         event.preventDefault();
@@ -184,9 +194,10 @@ function ComparisonChart({
   };
 
   const ticks = useMemo(() => {
-    const every = niceStep(Math.max(length, 1), Math.max(2, Math.floor((width - PLOT.left - PLOT.right) / 90)));
-    return Array.from({ length: Math.floor(length / every) + 1 }, (_, k) => k * every);
-  }, [length, width]);
+    const every = niceStep(Math.max(hi - lo, 1), Math.max(2, Math.floor((width - PLOT.left - PLOT.right) / 90)));
+    const first = Math.ceil(lo / every - 1e-9);
+    return Array.from({ length: Math.max(0, Math.floor(hi / every + 1e-9) - first + 1) }, (_, k) => (first + k) * every);
+  }, [lo, hi, width]);
   const levels = useMemo(() => {
     const every = niceStep(extent.max - extent.min, 3);
     const first = Math.ceil(extent.min / every);
@@ -225,9 +236,9 @@ function ComparisonChart({
           tabIndex={0}
           aria-label={single ? `${spec.title}, by distance along the lap` : `${spec.title}, the two laps by distance along the lap`}
           aria-orientation="horizontal"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(length)}
-          aria-valuenow={Math.round(active?.meters ?? 0)}
+          aria-valuemin={Math.round(lo)}
+          aria-valuemax={Math.round(hi)}
+          aria-valuenow={Math.round(active?.meters ?? lo)}
           aria-valuetext={readout}
           data-testid={`compare-${spec.key}-chart-svg`}
           onKeyDown={onKeyDown}
@@ -273,8 +284,11 @@ function ComparisonChart({
  *
  * AV-1401 (TD-115). Also RPM, gear and lateral and longitudinal G where recorded (G also where derived, said in
  * the title), and a lap alone (no `compared`): the one line in the reference colour, with no delta.
+ *
+ * AV-1402 (TD-120). `stretch`, metres along the lap from and to, shows only that stretch: the x axis, the rows
+ * drawn, the value scales and the keys' range all follow it. The cursor keeps its distance along the whole lap.
  */
-export function LapComparisonCharts({ comparison, units }: { comparison: ChartedLaps; units: UnitSystem }) {
+export function LapComparisonCharts({ comparison, units, stretch }: { comparison: ChartedLaps; units: UnitSystem; stretch?: [number, number] }) {
   const { aligned } = comparison;
   const channel = (pick: (channels: LapChannels) => number | undefined, convert: (value: number) => number = (v) => v) => (row: ComparisonRow) => {
     const a = pick(row.reference);
@@ -333,7 +347,7 @@ export function LapComparisonCharts({ comparison, units }: { comparison: Charted
             : `${formatDistance(row.meters, units)} along the lap: ${comparison.reference.legend} ${formatLapTime(row.referenceSeconds)}.`}
       </p>
       {specs.map((spec) => (
-        <ComparisonChart key={spec.key} spec={spec} comparison={comparison} units={units} />
+        <ComparisonChart key={spec.key} spec={spec} comparison={comparison} units={units} stretch={stretch} />
       ))}
     </div>
   );
