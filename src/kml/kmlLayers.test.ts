@@ -105,6 +105,14 @@ describe('KML layers', () => {
     expect(again.layers[2]!.features[0]!.name).toBe('Ride & <co>');
   });
 
+  it('deletes one item, keeps the rest in order, and drops a layer whose last item goes (AV-1502)', () => {
+    const p = openKml(EMPTY_PROJECT, readFixture('multi-segment.kml'), 'm.kml').project;
+    const names = (q: KmlProject) => q.layers.map((l) => [l.name, l.features.map((f) => f.name)]);
+    const [first, second] = p.layers[0]!.features;
+    expect(names(deleteFeatures(p, [first!.id]))).toEqual([['Legs', [second!.name]], ['Three-part route', ['Café']]]);
+    expect(names(deleteFeatures(p, [p.layers[1]!.features[0]!.id]))).toEqual([['Legs', [first!.name, second!.name]]]);
+  });
+
   it('adds an empty file and a layer in it, which a later delete does not sweep away', () => {
     const p = addLayer(addSource(twoFiles()), 'New group 1');
     expect(p.sources.at(-1)).toBe('New group 1');
