@@ -26,6 +26,7 @@ import {
   type KmlProject,
 } from '../kml/kmlLayers';
 import type { KmlCoord } from '../kml/kmlGeometry';
+import { isZip, readKmz } from '../kml/kmz';
 import { useInteractionStore } from '../state/interactionStore';
 
 const KmlMap = lazy(() => import('../components/KmlMap').then((m) => ({ default: m.KmlMap })));
@@ -69,7 +70,7 @@ const blurOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
 
 /** Downloads `project` as one KML, named after `source` (its file name, or a section heading). */
 function saveKml(project: KmlProject, source: string) {
-  const name = source.split(' · ')[0]!.replace(/\.kml$/i, '');
+  const name = source.split(' · ')[0]!.replace(/\.km[lz]$/i, '');
   download(new Blob([exportKml(project, name)], { type: 'application/vnd.google-earth.kml+xml' }), `${name}.kml`);
 }
 
@@ -131,18 +132,32 @@ export function KmlLayersPage() {
   const fitTo = (coords: KmlCoord[]) => coords.length && setView((v) => ({ key: (v?.key ?? 0) + 1, box: boxOf(coords) }));
 
   const openFiles = async (files: File[]) => {
-    const texts = await Promise.all(files.map((file) => file.text().catch(() => undefined)));
+    // AV-1501 (TD-116). A KMZ (by name, or by its ZIP signature, so a KMZ saved as .kml still opens) is unpacked to its KML.
+    const reads = await Promise.all(
+      files.map(async (file): Promise<{ text: string; others?: number; error?: string }> => {
+        let kmz = false;
+        try {
+          kmz = /\.kmz$/i.test(file.name) || isZip(new Uint8Array(await file.slice(0, 4).arrayBuffer()));
+          return kmz ? await readKmz(file) : { text: await file.text() };
+        } catch (error) {
+          return { text: '', error: kmz && error instanceof Error ? error.message : 'the file could not be read' };
+        }
+      }),
+    );
     // The project as it is now, not when the files were dropped: an edit made
     // while a big file was being read is kept.
     let next = latest.current;
+    /** Refusals and the notes on what a KMZ's other files become. */
     const refused: string[] = [];
     const found: { file: string; href: string }[] = [];
     const added: KmlCoord[] = [];
     files.forEach((file, i) => {
       try {
-        if (texts[i] === undefined) throw new Error('the file could not be read');
+        const read = reads[i]!;
+        if (read.error !== undefined) throw new Error(read.error);
         const before = next.layers.length;
-        const opened = openKml(next, texts[i], file.name);
+        const opened = openKml(next, read.text, file.name);
+        if (read.others) refused.push(`${file.name}: its other files (images, icons, other KMLs) are not kept; it is saved as KML.`);
         next = opened.project;
         found.push(...opened.links.map((href) => ({ file: file.name, href })));
         // A loop, not a spread: one long track can hold more points than a call takes arguments.
@@ -151,6 +166,8 @@ export function KmlLayersPage() {
         refused.push(`${file.name} could not be read: ${error instanceof Error ? error.message : String(error)}`);
       }
     });
+    // At once, not in the effect after render: a second drop that finishes reading first starts from this one.
+    latest.current = next;
     commit(next);
     setNotes(refused);
     setLinks((l) => [...l, ...found]);
@@ -190,7 +207,7 @@ export function KmlLayersPage() {
         <header className="page__header">
           <h2 className="page__title">KML layers</h2>
           <p className="page__intro">
-            Open KML files, such as Google My Maps exports, and tidy them into one: merge layers, move
+            Open KML or KMZ files, such as Google My Maps or Google Earth exports, and tidy them into one: merge layers, move
             items between them, split tracks where they share a road, join pieces into a new track,
             and save each file as KML. Everything happens in this browser tab; nothing is uploaded.
           </p>
@@ -198,10 +215,10 @@ export function KmlLayersPage() {
 
         <FileDropZone
           testId="kml-input"
-          acceptedExtensions={['kml']}
+          acceptedExtensions={['kml', 'kmz']}
           multiple
           onFiles={(files) => void openFiles(files)}
-          title="Open KML files"
+          title="Open KML or KMZ files"
           subtitle="Each folder in a file becomes a layer."
         />
 

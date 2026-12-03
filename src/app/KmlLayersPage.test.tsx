@@ -25,7 +25,7 @@ vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}));
 const { App } = await import('./App');
 const { ROUTES } = await import('./routes');
 const { FakeMap, latestMap, resetMapLibreMock } = await import('../test/helpers/maplibreMock');
-const { fixtureFile } = await import('../test/helpers/fixtures');
+const { binaryFixtureFile, fixtureFile } = await import('../test/helpers/fixtures');
 
 beforeEach(() => {
   resetMapLibreMock();
@@ -140,5 +140,24 @@ describe('KML layers page', () => {
     render(<App />);
     await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('malformed.kml', 'application/vnd.google-earth.kml+xml'));
     expect(await screen.findByText(/malformed\.kml could not be read/)).toBeInTheDocument();
+  });
+
+  it('opens a KMZ with a KML, as that file, and says its icons are not kept', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), [
+      binaryFixtureFile('route-linestring.kmz', 'application/vnd.google-earth.kmz'),
+      binaryFixtureFile('route-linestring-stored.kmz', 'application/vnd.google-earth.kmz'),
+    ]);
+    expect(await screen.findByRole('button', { name: /^Save route-linestring\.kmz .* as KML$/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Save route-linestring-stored\.kmz .* as KML$/ })).toBeInTheDocument();
+    // Once, for the one archive that holds another file.
+    expect(screen.getAllByText(/other files .* are not kept/)).toHaveLength(1);
+    expect(screen.getByText(/^route-linestring\.kmz: its other files/)).toBeInTheDocument();
+  });
+
+  it('names a KMZ it cannot read, in the page\'s words', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), new File([new Uint8Array(100)], 'bad.kmz'));
+    expect(await screen.findByText('bad.kmz could not be read: the archive is damaged or not a KMZ')).toBeInTheDocument();
   });
 });

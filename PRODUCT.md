@@ -42,7 +42,7 @@ Neighbouring products (Strava, Garmin Connect, gpx.studio, desktop overlay tools
 Confirmed functionality:
 
 - Import GPX, FIT, TCX and KML into one format-independent `Activity` model; the UI never depends on parser output.
-- Export and direct conversion to GPX, FIT and TCX in the browser. KML is read, not written. `.kmz` is not accepted. Conversion loss is reported, never hidden.
+- Export and direct conversion to GPX, FIT and TCX in the browser. KML is read, not written. The viewer does not take `.kmz`; the KML layers page does. Conversion loss is reported, never hidden.
 - Summary stats (distance, duration, moving and elapsed time, start and end, elevation gain), a sport-aware primary metric (average pace for running, average speed otherwise), and a non-destructive `View as` override that never rewrites the parsed activity.
 - Charts whose availability comes from normalized data, not sport; sport only recommends the initial set. Running cadence is strides per minute and distinct from pedal cadence. Chart range selection is a focus tool, not an edit, with Reset View.
 - Map and chart hover and selection are synchronized.

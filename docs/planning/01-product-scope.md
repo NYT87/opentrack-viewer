@@ -113,7 +113,7 @@ The core promise is simple:
 - No export workflow before the viewer has a stable normalized activity model and chart/map focus behavior.
 - No direct conversion to formats that are not supported by the exporter registry yet.
 - No claim that every KML feature can become activity data; polygons, image overlays, 3D models, tours, styles, and remote resources are outside the initial KML activity-conversion scope.
-- No KMZ/archive import in the first KML milestone; compressed containers require separate archive limits and security handling.
+- No KMZ/archive import in the first KML milestone (the KML layers page opens KMZ since TD-116, `AV-1501`); compressed containers require separate archive limits and security handling.
 - No promise of lossless conversion when the target format cannot represent all normalized fields; expected loss must be reported.
 - No server-side video upload, transcoding, telemetry extraction, or FFmpeg service for GoPro files.
 - No full video playback/editing suite in the GoPro telemetry milestone; the scope is extracting and visualizing embedded telemetry.
