@@ -17,6 +17,8 @@ export type ActivitySourceFormat =
   /** AV-1302 (TD-110). A Racelogic VBO file and an NMEA 0183 log. */
   | 'vbo'
   | 'nmea'
+  /** AV-1306 (TD-114). A DriftBox `.brd` export. */
+  | 'brd'
   /** An MP4/MOV that carries GoPro GPMF telemetry (`AV-902`). */
   | 'gopro'
   /** An MP4/MOV with no telemetry this app can use — a video, and only that. */
@@ -165,6 +167,8 @@ export interface ActivityPoint {
 
 export interface ActivityLap {
   index: number;
+  /** AV-1306 (TD-114). A logger's lap that ended with the log, not at a line: listed, never the best lap. */
+  partial?: boolean;
   startTime?: Date;
   endTime?: Date;
   distanceMeters?: number;

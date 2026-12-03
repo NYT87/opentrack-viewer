@@ -8,7 +8,7 @@ import { parseKml } from './kml/parseKml';
 import { assertFileSize, MAX_LOG_FILE_BYTES } from './limits';
 import { extensionOf } from './detectFormat';
 
-const LOG_NAMES = ['csv', 'tsv', 'txt', 'log', 'vbo', 'nmea'];
+const LOG_NAMES = ['csv', 'tsv', 'txt', 'log', 'vbo', 'nmea', 'brd'];
 import { readCsvHead } from './csv/parseCsv';
 import { readLog } from './logs/readLog';
 import { requestMapping } from '../state/columnMappingStore';
@@ -60,6 +60,11 @@ const REGISTRY: Partial<Record<FormatDetection['format'], ParserFn>> = {
     options.onPhase?.('processing');
     return readLog({ kind: 'nmea', file }, options);
   },
+  // AV-1306 (TD-114). A DriftBox export, read by the same worker as the other logs.
+  brd: async (file, options) => {
+    options.onPhase?.('processing');
+    return readLog({ kind: 'brd', file }, options);
+  },
   // No `gopro` entry: video is read on its own route (`AV-907`), not through
   // the generic intake, because it needs progress and cancellation. See
   // `SUPPORTED_FORMATS`.
@@ -84,6 +89,7 @@ const PARSE_FAILURE: Partial<Record<FormatDetection['format'], ActivityErrorCode
   csv: 'invalid_log',
   vbo: 'invalid_log',
   nmea: 'invalid_log',
+  brd: 'invalid_log',
 };
 
 /** Files above this size get a "slow parse" heads-up warning (plan §15). */
@@ -122,7 +128,7 @@ export async function parseActivityFile(
   } else assertFileSize(file.size);
   options.onPhase?.('reading');
   const detection = await detectSupportedFormat(file);
-  if (!['csv', 'vbo', 'nmea'].includes(detection.format)) assertFileSize(file.size);
+  if (!['csv', 'vbo', 'nmea', 'brd'].includes(detection.format)) assertFileSize(file.size);
   const parser = REGISTRY[detection.format];
 
   if (!parser) {

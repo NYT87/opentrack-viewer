@@ -595,7 +595,7 @@ describe('a file dropped on an open activity replaces it (TD-056)', () => {
 
     drop(new File(['hello'], 'notes.docx'));
     expect(document.querySelector('.viewer [role="status"][aria-live="polite"]')).toHaveTextContent(
-      '"notes.docx" is not supported. Choose a GPX, FIT, TCX, KML, CSV, VBO or NMEA file.',
+      '"notes.docx" is not supported. Choose a GPX, FIT, TCX, KML, CSV, VBO, NMEA or BRD file.',
     );
     expect(useActivityStore.getState().activity?.source.fileName).toBe('route-with-elevation.gpx');
     // Said on the page too, not only to a screen reader.

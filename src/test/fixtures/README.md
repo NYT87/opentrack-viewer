@@ -84,3 +84,7 @@ A ten-hour ride, or a six-hour one at a camera's 10 Hz, is two hundred thousand 
 ## Motorsport logs (AV-1302, TD-110)
 
 `motorsport-log.csv`, `motorsport-log-de.csv` (semicolons, decimal commas, a quoted field with a delimiter and a quote in it, date-times), `motorsport-log.vbo` (Racelogic layout: minutes, west-positive longitude, a date line) and `motorsport-log.nmea` (RMC and GGA, one bad checksum, one sentence with no fix) are written for these tests: a 50 m circle at 20 m/s near 35 N 139 E, so the lateral G of the CSV is v²/r. They are synthetic; no real log is kept here until its owner allows it (TD-110).
+
+## DriftBox logs (AV-1306, TD-114)
+
+`motorsport-driftbox.vbo` (a lap timer: `mmss.s`, resetting to 0 at each line crossing, tab separated) and `motorsport-driftbox.brd` (no header, 25 tab separated fields) are written by `make-driftbox-fixtures.mjs`: three laps of a 30 m circle near 37.0 N 127.0 E. Synthetic; nothing from a real session is kept here.

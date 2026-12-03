@@ -2,13 +2,14 @@ import type { Activity } from '../../domain/activity';
 import { ActivityError } from '../../domain/errors';
 import type { ColumnMapping } from '../csv/fields';
 import { parseCsv } from '../csv/parseCsv';
+import { parseBrd } from '../brd/parseBrd';
 import { parseNmea } from '../nmea/parseNmea';
 import { parseVbo } from '../vbo/parseVbo';
 
 /** AV-1302 (TD-110). What the log worker is asked to read: the file itself, and for a CSV the reader's mapping. */
 export type LogRequest =
   | { kind: 'csv'; file: File; mapping: ColumnMapping }
-  | { kind: 'vbo' | 'nmea'; file: File };
+  | { kind: 'vbo' | 'nmea' | 'brd'; file: File };
 
 /** The whole read: the same function runs in the worker and, where there is none, in the page. */
 export async function runLog(
@@ -29,7 +30,9 @@ export async function runLog(
       ? parseCsv(text, request.mapping, options)
       : request.kind === 'vbo'
         ? parseVbo(text, options)
-        : parseNmea(text, options);
+        : request.kind === 'brd'
+          ? parseBrd(text, options)
+          : parseNmea(text, options);
   onProgress?.(1);
   return activity;
 }

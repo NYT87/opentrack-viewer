@@ -220,7 +220,7 @@ export function TrackSessionPage() {
             onFile={loadFile}
             disabled={viewerState.status !== 'empty' && viewerState.status !== 'error'}
             title="Choose a motorsport or track-day log"
-            subtitle="A data log (CSV, VBO, NMEA) or a GPX, FIT, TCX or KML file. It is read in this tab; nothing is uploaded."
+            subtitle="A data log (CSV, VBO, NMEA, DriftBox BRD) or a GPX, FIT, TCX or KML file. It is read in this tab; nothing is uploaded."
           />
           {(viewerState.status === 'readingFile' || viewerState.status === 'processingFile') && (
             <p className="status" role="status">

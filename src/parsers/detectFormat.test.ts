@@ -244,6 +244,23 @@ describe('data log detection (AV-1302)', () => {
     expect(detectLogFormat('[header]\ntime\n')).toBeUndefined();
   });
 
+  it('tells a DriftBox .brd by its rows, before the CSV sniffer, and by its extension (AV-1306)', async () => {
+    const brd = readFixture('motorsport-driftbox.brd');
+    await expect(detectFormat(fileOf('a.brd', brd))).resolves.toEqual({ format: 'brd', via: 'content' });
+    await expect(detectFormat(fileOf('a.txt', brd))).resolves.toEqual({ format: 'brd', via: 'content' });
+    await expect(detectFormat(fileOf('a.brd', 'garbled'))).resolves.toEqual({ format: 'brd', via: 'extension' });
+    expect(detectLogFormat(brd)).toBe('brd');
+    // A tab table with a header row, or with rows of another shape, is not one.
+    expect(detectLogFormat(`lap\ttime\n${brd}`)).not.toBe('brd');
+    const cells = brd.split('\r\n')[0]!.split('\t');
+    const without = (at: number, value: string) => cells.map((c, i) => (i === at ? value : c)).join('\t');
+    expect(detectLogFormat(without(0, '0'))).not.toBe('brd');
+    expect(detectLogFormat(without(1, '0.6'))).not.toBe('brd');
+    expect(detectLogFormat(without(7, '91'))).not.toBe('brd');
+    expect(detectLogFormat(cells.slice(0, 19).join('\t'))).not.toBe('brd');
+    expect(detectLogFormat('time\tspeed\n0\t1\n1\t2\n')).toBe('csv');
+  });
+
   it('says what a file looks like when it is none of them', async () => {
     await expect(detectFormat(fileOf('x.bin', 'plain prose\nwith lines'))).rejects.toThrowError(/looks like text that is not a table/);
     await expect(detectFormat(fileOf('x.bin', new Uint8Array([1, 0, 2, 0, 3]) as unknown as string))).rejects.toThrowError(/looks like binary data/);
@@ -256,7 +273,7 @@ describe('data log detection (AV-1302)', () => {
   });
 
   it('is supported now', async () => {
-    for (const format of ['csv', 'vbo', 'nmea']) expect(SUPPORTED_FORMATS).toContain(format);
+    for (const format of ['csv', 'vbo', 'nmea', 'brd']) expect(SUPPORTED_FORMATS).toContain(format);
   });
 
   it('does not take prose, JSON lines, a binary or empty .csv, or a spreadsheet for a table (review)', async () => {

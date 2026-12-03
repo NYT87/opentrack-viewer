@@ -126,7 +126,7 @@ describe('arriving with nothing (AV-1002)', () => {
     expect(screen.queryByRole('group', { name: 'Activity' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start over' })).not.toBeInTheDocument();
     const input = screen.getByTestId('overlay-file-input');
-    expect(input).toHaveAttribute('accept', '.mp4,.mov,.gpx,.fit,.tcx,.kml,.csv,.vbo,.nmea,.tsv,.txt,.log');
+    expect(input).toHaveAttribute('accept', '.mp4,.mov,.gpx,.fit,.tcx,.kml,.csv,.vbo,.nmea,.brd,.tsv,.txt,.log');
     expect(input).toHaveAttribute('multiple');
   });
 
@@ -1115,7 +1115,7 @@ describe('one input for the video and the activity (AV-1014)', () => {
     await inSlot('Activity', 'morning-run.gpx');
     await inSlot('Video', 'GH010042.mp4');
     expect(screen.getByTestId('overlay-video-replace')).toHaveAttribute('accept', '.mp4,.mov');
-    expect(screen.getByTestId('overlay-activity-replace')).toHaveAttribute('accept', '.gpx,.fit,.tcx,.kml,.csv,.vbo,.nmea');
+    expect(screen.getByTestId('overlay-activity-replace')).toHaveAttribute('accept', '.gpx,.fit,.tcx,.kml,.csv,.vbo,.nmea,.brd');
 
     // A new activity replaces the activity and keeps the video.
     const other = new File([readFixture('simple-route.gpx')], 'evening-run.gpx');

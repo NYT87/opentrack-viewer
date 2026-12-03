@@ -32,6 +32,8 @@ export interface TimedLap {
   sectors: (number | undefined)[];
   /** Said beside an untimed lap. */
   note?: string;
+  /** AV-1306. Timed and listed, but not a candidate for the best lap. */
+  partial?: boolean;
 }
 
 export interface TimingResult {
@@ -75,7 +77,7 @@ function summarize(laps: TimedLap[], sectorCount: number, samples: TimingSample[
   const bestSectors: TimingResult['bestSectors'] = Array.from({ length: sectorCount }, () => undefined);
   laps.forEach((lap, position) => {
     if (lap.seconds === undefined) return;
-    if (bestLap === undefined || lap.seconds < laps[bestLap]!.seconds!) bestLap = position;
+    if (!lap.partial && (bestLap === undefined || lap.seconds < laps[bestLap]!.seconds!)) bestLap = position;
     lap.sectors.forEach((seconds, k) => {
       if (seconds !== undefined && (bestSectors[k] === undefined || seconds < bestSectors[k]!.seconds)) {
         bestSectors[k] = { seconds, lap: position };
@@ -167,7 +169,7 @@ export function timeFileLaps(samples: TimingSample[], laps: ActivityLap[]): Timi
   const timed = laps.map((lap, k): TimedLap => {
     const startMs = lap.startTime!.getTime();
     const endMs = lap.endTime!.getTime();
-    return { number: k + 1, kind: 'lap', startMs, endMs, seconds: (endMs - startMs) / 1000, sectors: [] };
+    return { number: k + 1, kind: 'lap', startMs, endMs, seconds: (endMs - startMs) / 1000, sectors: [], ...(lap.partial ? { partial: true } : {}) };
   });
   return { ...summarize(timed, 1, samples), lapIndexes: laps.map((lap) => lap.index) };
 }

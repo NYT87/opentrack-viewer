@@ -2,7 +2,7 @@ import { ActivityError } from '../../domain/errors';
 import { applyField } from '../csv/parseCsv';
 import { suggestColumn, unitFactor, type CsvField } from '../csv/fields';
 import { LogSink, progressEvery, textLines, type LogSample } from '../logs/sink';
-import type { Activity } from '../../domain/activity';
+import type { Activity, ActivityLap } from '../../domain/activity';
 
 export const VBO_PARSER_VERSION = '1.0.0';
 
@@ -46,6 +46,12 @@ function timeOfDay(value: number): number | undefined {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
+/** AV-1306 (TD-114). A lap of the file's own, in seconds from its start (rounded to the millisecond, as a point's time is). */
+function lapOf(index: number, start: number, end: number): ActivityLap {
+  const [from, to] = [Math.round(start * 1000), Math.round(end * 1000)];
+  return { index, startTime: new Date(from), endTime: new Date(to), durationSeconds: (to - from) / 1000 };
+}
+
 /**
  * AV-1302 (TD-110). A Racelogic VBO file, from Racelogic's description of the format (developers.racelogic.co.uk,
  * "VBO file structure"): a date line, then `[header]`, `[channel units]`, `[column names]` and `[data]`
@@ -65,6 +71,14 @@ export function parseVbo(text: string, options: ParseVboOptions = {}): Activity 
   let day = 0;
   let previousSeconds: number | undefined;
   let firstSeconds: number | undefined;
+  // AV-1306 (TD-114). A lap timer: each lap starts at the last one's start plus its last reading plus the
+  // mean row step so far (most rows share a time at 0.1 s resolution, so a median step would be 0).
+  let lap = 0;
+  let lapStart = 0;
+  let lastReading = 0;
+  let stepSum = 0;
+  let steps = 0;
+  const laps: ActivityLap[] = [];
 
   const buildRoles = (): Role[] => {
     const names = columnNames ?? header.map((name) => name.toLowerCase().replace('latitude', 'lat').replace('longitude', 'long'));
@@ -136,13 +150,26 @@ export function parseVbo(text: string, options: ParseVboOptions = {}): Activity 
             sink.drop('unreadable');
             return;
           }
-          // Past midnight UTC the clock starts over.
-          if (previousSeconds !== undefined && seconds < previousSeconds - 12 * 3600) day += 1;
+          // A fall of over 5 s to under 5 s, from a reading `mmss.s` can hold, is a lap timer
+          // starting its next lap, whatever date line the file has; a UTC clock that falls is not (past midnight it starts over).
+          if (previousSeconds !== undefined && previousSeconds - seconds > 5 && seconds < 5 && previousSeconds < 3600) {
+            const next = lapStart + lastReading + (steps ? stepSum / steps : 0);
+            laps.push(lapOf(lap, lapStart, next));
+            lapStart = next;
+            // Lap 1's first reading is its time: the rows so far were counted from the first row.
+            if (lap === 0) sink.shift(date === undefined ? firstSeconds! : -date / 1000);
+            lap += 1;
+          } else if (previousSeconds !== undefined && seconds < previousSeconds - 12 * 3600) day += 1;
+          else if (previousSeconds !== undefined && seconds >= previousSeconds) {
+            stepSum += seconds - previousSeconds;
+            steps += 1;
+          }
+          lastReading = seconds;
           previousSeconds = seconds;
           const sinceMidnight = day * 86_400 + seconds;
           firstSeconds ??= sinceMidnight;
-          if (date !== undefined) sample.timeMs = date + sinceMidnight * 1000;
-          else sample.seconds = sinceMidnight - firstSeconds;
+          if (date !== undefined && lap === 0) sample.timeMs = date + sinceMidnight * 1000;
+          else sample.seconds = lap > 0 ? lapStart + seconds : sinceMidnight - firstSeconds;
         } else if (role === 'lat') lat = value / 60;
         else if (role === 'long') long = -value / 60;
         else if (role === 'velocity') sample.speedMetersPerSecond = value * velocity;
@@ -159,6 +186,9 @@ export function parseVbo(text: string, options: ParseVboOptions = {}): Activity 
   if (header.length === 0 || roles === undefined) {
     throw new ActivityError('invalid_log', 'This VBO file has no [header] or no [data] section.');
   }
+  // The last lap ends with the log, not at a line: listed, but not a candidate for the best lap.
+  if (lap > 0 && lastReading > 0) laps.push({ ...lapOf(lap, lapStart, lapStart + lastReading), partial: true });
+
   return sink.finish({
     format: 'vbo',
     parserVersion: VBO_PARSER_VERSION,
@@ -166,6 +196,7 @@ export function parseVbo(text: string, options: ParseVboOptions = {}): Activity 
     fileSizeBytes: options.fileSizeBytes,
     // A VBOX is a vehicle logger, and a car outruns the 35 m/s that every other sport's speeds are held to.
     sport: 'motorsport',
-    relativeTime: date === undefined && roles.includes('time'),
+    relativeTime: (date === undefined && roles.includes('time')) || lap > 0,
+    laps,
   });
 }

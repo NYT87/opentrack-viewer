@@ -2041,6 +2041,20 @@ Acceptance criteria:
 - **Privacy.** Nothing leaves the device and nothing new is stored.
 - Tests: alignment of two synthetic laps by distance; the delta curve against a known time loss in one corner; markers moving together by distance and by time; the ghost marker's position in the renderer; two sessions with the same lines, and one refused; a browser test comparing two laps.
 
+#### AV-1306: DriftBox Logs: a VBO Whose Time Is a Lap Timer, and the DriftBox `.brd` Export, With Their Laps and G
+
+Dependencies: AV-1302, AV-1303
+
+GitHub issue #29 (the app and logger exports, from the first real samples: a Racelogic DriftBox / VBOX Mini session exported as `.vbo` and `.brd`). The VBO opens but its laps fall out of order, and the `.brd` is taken for a CSV whose first row is a header.
+
+Acceptance criteria:
+- **A lap-timer time column.** A VBO whose time column falls back to near zero again and again (not a midnight wrap) is read as a lap timer (`mmss.s` since the lap began, as a DriftBox writes it): each fall starts a new lap, times run on from the lap's start, and the file's laps become `ActivityLap`s (the logger's laps of TD-111, so *Lap timing* times by them by default). The time is relative (the DriftBox states no UTC time), and the first lap's timer value at the first row is kept, so lap 1 starts at 0.
+- **The `.brd` export.** Detected by its content (tab-separated rows of 25 fields: a lap number, an `mm:ss.ss` lap time, then numbers, with decimal latitude and longitude in fields 8 and 9) and its extension, before the CSV sniffer; parsed in the log worker with progress and Stop as the other logs: lap number and lap time to laps and a relative time, longitudinal G (field 3, positive forwards), lateral G (field 4, positive right), speed km/h (5), latitude (8), longitude (9), height in metres (10). The heading (field 6; the activity has no heading field, it is derived from positions), the yaw rate (7) and the unused fields are not read. Motorsport sport.
+- **Laps.** A lap ends where the next lap's number begins; its time is its last row's lap time (the DriftBox's own lap time). The first and last laps are listed as the file states them.
+- **Sector times** stated in the `.brd` (fields 20 to 24) are not imported (sectors need lines, TD-111), and the TD says so.
+- **Nothing from the real samples is committed**: fixtures are synthetic files of the same shape, small, under the repo's fixtures folder.
+- Tests: a lap-timer VBO with three laps (times, laps, order, a midnight wrap still read as one), a `.brd` with three laps (detection by content and extension, fields and signs, laps, relative time), the CSV sniffer no longer taking a `.brd`, and the viewer opening the `.brd` fixture to a lap list from the file (browser test).
+
 ### Epic E14: Track Session Page
 
 Milestone M13 (GitHub #82). A page for motorsport and track-day sessions, laid out around the laps, built on M11's logs, lap timing, overlay components and lap comparison.
