@@ -800,6 +800,37 @@ Reason: the model already had the operation and the page the icon and the row la
 
 Tests: `src/kml/kmlLayers.test.ts` (one item gone, the rest and their order kept, the last item drops its layer), `src/app/KmlLayersPage.test.tsx` (the button for a line, an other shape and a point; the focus on the next, the previous and the file's name field), and `e2e/kml-delete-item.spec.ts` (a point and a line deleted, the saved KML without them).
 
+### TD-118: One Elevation Profile for a Joined Track and a Route Draft, on the Viewer's Chart; No Elevation Is Said, Not Drawn as a Flat Line
+
+Decision (`AV-1503`, GitHub issue #88): neither the KML layers page nor the Route Builder showed height. Both now draw an elevation profile against distance under their map.
+
+- **One conversion** (`pickedLinesToActivity`, `src/kml/kmlActivity.ts`). The picked line ids, in pick order, are joined as *Join* joins them (`joinPieces`) into one untimed `Activity` (`source.format` 'kml'), each KML altitude that is a number kept as the point's `elevationMeters`, named after the first line (or "<first> and N more"), with the viewer's derived figures (`withDerivedStats`). Ids that no longer name a line are left out. The Route Builder's chart needs no conversion: `draftToActivity` already keeps elevation.
+- **One component** (`ElevationProfile`, `src/components/ElevationProfile.tsx`). It takes an `Activity`, builds `buildSeries(activity, 'elevation', 'distance')` and draws the viewer's own `ActivityChart` (axes, units, pointer and keyboard cursor), with distance, climb, descent, highest and lowest under it. The figures are the activity's `derived` ones, so the climb is the viewer's rule (`elevationClimb`, the 3 m threshold, a fresh anchor at a recording gap), not a new one; units follow the reader's setting. A visually hidden sentence gives the same figures to a screen reader, and the chart is the viewer's slider, moved by the keys.
+- **No elevation.** When no point has an elevation, or every elevation is 0 (Google My Maps writes 0 for a line it has no height for), the chart's place is a paragraph: "These lines have no elevation" on the KML page, "This route has no elevation" in the builder. Where some points have one, those are charted and the others are gaps (the component breaks the line where a point has no value, so none is drawn across it); a 0 among other values is a real height.
+- **Hover.** The chart's cursor is local to each page, not the viewer's interaction store (the viewer's hovered point is read by its own pages). The KML page draws it as a new optional `KmlMap` prop `marker` (a circle layer in the viewer's marker colours, none when undefined); the builder passes it as `ActivityMap`'s `marker`, in place of the empty one. The index is kept with the activity it was read from, and ignored once the activity is another (an edit, a pick), so a marker never sits on a point of a track that is gone.
+- **Offline.** Only the altitudes the file or the draft holds. No elevation service is asked.
+
+Not done: looking elevation up online for a track without any; smoothing the profile (the viewer's threshold is the only noise rule); a chart of a recording on these pages, which is the viewer's.
+
+Reason: the viewer's chart and climb rule are the product's one idea of an elevation profile, so reusing them keeps the figures the same wherever they appear and the keyboard behaviour already tested. Putting the chart in one component, fed an `Activity`, means the KML page and the builder differ only in where the activity comes from. A flat line for "no elevation" reads as a flat road, which is false; a sentence is true.
+
+Tests: `src/kml/kmlActivity.test.ts` (pick order, reversal, altitude kept, the name, ids gone), `src/components/ElevationProfile.test.tsx` (the figures and sentence of a known line, imperial units, none and all zeros, gaps, the keyboard cursor), `src/app/KmlLayersPage.test.tsx` (the chart for picked lines, the map marker, no elevation), `src/app/RouteBuilderPage.test.tsx` (the chart of a draft, an edit updating it, the marker, no elevation, no draft), and `e2e/kml-elevation.spec.ts` and `e2e/route-builder.spec.ts` (both pages in a real browser).
+
+### TD-119: Picked Lines Go to the Route Builder as One Imported Route, Through Its Own Import; a Held Draft Is Replaced or Added To Only on Request
+
+Decision (`AV-1504`, GitHub issue #87): the KML layers page can join, split and delete lines but not edit one as a route; the Route Builder can. An *Open in Route Builder* button in *Tracks* (enabled with a line picked) hands the picked lines over.
+
+- **One track.** The same `pickedLinesToActivity` as the chart (TD-118): the picked lines in pick order, joined as *Join* does, altitudes kept, named after the first line (or "<first> and N more"), its `source.fileName` "KML layers", which is what the builder's source list shows.
+- **Through the store.** `useRouteDraftStore().importTrack`, the builder's own import, then `navigate(ROUTES.routeBuilder)`. With no draft held it starts one; the route arrives as an imported route, editable and exportable like any other, with TD-118's chart. With a draft held, a dialog (`Modal`) asks: *Replace the draft* (`clear()`, then `importTrack`), *Add to the end of the draft* (`importTrack`, which appends as a stretch of its own) or *Cancel*, which changes nothing. Whether a draft is held is read from the store when the button is pressed, not from a render.
+- **A refusal costs nothing.** Before a draft is let go, the track is tried with `draftFromActivity`; if it is refused (or `importTrack` refuses it), the reason is shown among the page's notes and the draft is untouched and the page does not navigate. Without this a refused replace would have cleared the reader's draft first.
+- **The page is not changed** by the hand-over: its project and picks stay while it is mounted. Leaving it loses them, as today; the button's help text says "This page's work is not kept."
+
+Not done: handing over a section of a line, or several tracks as separate stretches (they are joined, as Join joins them); keeping the KML page's work across navigation; a way back from the builder with the lines.
+
+Reason: the builder's import already knows how to start, append and refuse, and its draft id and undo history are the store's to manage; going through it means the hand-over cannot leave a draft the page's selection, marks or history disagree with. Joining the picked lines the way Join does means what the reader sees numbered in *Tracks* is what arrives. Asking only when a draft is held, and offering add as well as replace, keeps the common case one press and the destructive one a choice.
+
+Tests: `src/kml/kmlActivity.test.ts`, `src/app/KmlLayersPage.test.tsx` (the button off with no pick, the hand-over and the navigation, the dialog's replace, add and cancel), and `e2e/kml-elevation.spec.ts` (two lines picked, opened in the builder with their distance and chart; the dialog's add).
+
 ### TD-097: The Map Video's MP4 Asks for the Encoder the Panel Checked, With No Hardware Preference
 
 Decision: the map video's export (`src/mapVideo/export/encodeWorker.ts`) creates its H.264 `VideoSampleSource` with `hardwareAcceleration: 'no-preference'`, as its VP9 one always did, instead of `'prefer-hardware'`. The panel decides whether MP4 is offered with `canEncodeVideo('avc', ...)`, which states no preference, so the export now asks the browser the same question and cannot refuse what the panel offered.

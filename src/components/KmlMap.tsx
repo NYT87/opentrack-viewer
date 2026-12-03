@@ -8,6 +8,11 @@ import { POINT_COLOR } from '../kml/kmlLayers';
 const SOURCE = 'kml-features';
 const LINE_LAYER = 'kml-lines';
 const POINT_LAYER = 'kml-points';
+const MARKER_SOURCE = 'kml-marker';
+const MARKER_LAYER = 'kml-marker-point';
+const NO_MARKER: FeatureCollection = { type: 'FeatureCollection', features: [] };
+const markerData = (at?: [number, number]): FeatureCollection =>
+  at ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: at } }] } : NO_MARKER;
 
 export interface KmlMapProps {
   /** Lines carry `id`, `color` and `selected`; points carry `name`, shown when pressed. */
@@ -16,13 +21,16 @@ export interface KmlMapProps {
   /** Where to look: a new `key` moves the camera to `box` ([west, south, east, north]). */
   view?: { key: number; box: [number, number, number, number] };
   onLineClick: (id: number) => void;
+  /** AV-1503. A place to mark, drawn as the viewer's map marker is (the elevation chart's cursor); none when left out. */
+  marker?: [number, number];
 }
 
 /** The KML layers page's map: every visible line and point, with a press on a line to select it. */
-export function KmlMap({ data, basemapEnabled, view, onLineClick }: KmlMapProps) {
+export function KmlMap({ data, basemapEnabled, view, onLineClick, marker }: KmlMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const [ready, setReady] = useState(false);
+  const markerRef = useRef(marker);
   const clickRef = useRef(onLineClick);
   useEffect(() => {
     clickRef.current = onLineClick;
@@ -59,6 +67,13 @@ export function KmlMap({ data, basemapEnabled, view, onLineClick }: KmlMapProps)
         filter: ['==', ['geometry-type'], 'Point'],
         paint: { 'circle-radius': 5, 'circle-color': POINT_COLOR, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 },
       });
+      map.addSource(MARKER_SOURCE, { type: 'geojson', data: markerData(markerRef.current) });
+      map.addLayer({
+        id: MARKER_LAYER,
+        type: 'circle',
+        source: MARKER_SOURCE,
+        paint: { 'circle-radius': 6, 'circle-color': '#e6edf3', 'circle-stroke-color': '#0b0f14', 'circle-stroke-width': 2 },
+      });
       map.on('click', LINE_LAYER, (event: MapLayerMouseEvent) => {
         const id = event.features?.[0]?.properties?.id;
         if (typeof id === 'number') clickRef.current(id);
@@ -89,6 +104,13 @@ export function KmlMap({ data, basemapEnabled, view, onLineClick }: KmlMapProps)
     if (!map || !ready) return;
     (map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData(data);
   }, [data, ready]);
+
+  useEffect(() => {
+    markerRef.current = marker;
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    (map.getSource(MARKER_SOURCE) as GeoJSONSource | undefined)?.setData(markerData(marker));
+  }, [marker, ready]);
 
   useEffect(() => {
     const map = mapRef.current;

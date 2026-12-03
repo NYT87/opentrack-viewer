@@ -26,9 +26,14 @@ const { App } = await import('./App');
 const { ROUTES } = await import('./routes');
 const { FakeMap, latestMap, resetMapLibreMock } = await import('../test/helpers/maplibreMock');
 const { binaryFixtureFile, fixtureFile } = await import('../test/helpers/fixtures');
+const { useRouteDraftStore } = await import('../state/routeDraftStore');
+const { useInteractionStore } = await import('../state/interactionStore');
+const { fireEvent, within } = await import('@testing-library/react');
 
 beforeEach(() => {
   resetMapLibreMock();
+  useRouteDraftStore.getState().clear();
+  useInteractionStore.setState({ unitSystem: 'metric' });
   window.location.hash = `#${ROUTES.kmlLayers}`;
 });
 
@@ -168,6 +173,109 @@ describe('KML layers page', () => {
     render(<App />);
     await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('malformed.kml', 'application/vnd.google-earth.kml+xml'));
     expect(await screen.findByText(/malformed\.kml could not be read/)).toBeInTheDocument();
+  });
+
+  /** Opens the two-line fixture and picks its lines in the order given; returns the map. */
+  async function openAndPick(file: string, ...names: string[]) {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile(file, 'application/vnd.google-earth.kml+xml'));
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    for (const name of names) await userEvent.click(await screen.findByRole('checkbox', { name: new RegExp(`^${name}`) }));
+    return map;
+  }
+  const markerAt = (map: ReturnType<typeof latestMap>) =>
+    (map.getSource('kml-marker')?.data as { features: { geometry: { coordinates: number[] } }[] }).features.map((f) => f.geometry.coordinates);
+
+  describe('the elevation chart (AV-1503)', () => {
+    it('charts the picked lines joined in pick order, and marks the map where the cursor is', async () => {
+      const map = await openAndPick('elevation-two-lines.kml');
+      expect(screen.queryByRole('region', { name: 'Elevation profile' })).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole('checkbox', { name: /^Climb/ }));
+      await userEvent.click(screen.getByRole('checkbox', { name: /^Ridge/ }));
+      const profile = screen.getByRole('region', { name: 'Elevation profile' });
+      expect(within(profile).getByText('Climb').nextSibling).toHaveTextContent('70 m');
+      expect(within(profile).getByText('Highest').nextSibling).toHaveTextContent('160 m');
+
+      // The keyboard cursor puts a marker on the map; leaving the chart takes it off.
+      const slider = within(profile).getByRole('slider');
+      slider.focus();
+      fireEvent.keyDown(slider, { key: 'End' });
+      expect(markerAt(map)).toEqual([[0, 51.504]]);
+      fireEvent.mouseLeave(slider);
+      expect(markerAt(map)).toEqual([]);
+
+      // Unpicking a line charts the one left; unpicking both takes the chart away.
+      await userEvent.click(screen.getByRole('checkbox', { name: /^Ridge/ }));
+      expect(within(screen.getByRole('region', { name: 'Elevation profile' })).getByText('Highest').nextSibling).toHaveTextContent('130 m');
+      await userEvent.click(screen.getByRole('checkbox', { name: /^Climb/ }));
+      expect(screen.queryByRole('region', { name: 'Elevation profile' })).not.toBeInTheDocument();
+    });
+
+    it('says the lines have no elevation when every altitude is 0', async () => {
+      await openAndPick('elevation-zeros.kml', 'Flat');
+      expect(screen.getByText('These lines have no elevation')).toBeInTheDocument();
+      expect(screen.queryByTestId('elevation-chart-svg')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Open in Route Builder (AV-1504)', () => {
+    const button = () => screen.getByRole('button', { name: 'Open in Route Builder' });
+
+    it('is off until a line is picked', async () => {
+      await openAndPick('elevation-two-lines.kml');
+      expect(button()).toBeDisabled();
+    });
+
+    it('hands the picked lines over as one imported route and opens the Route Builder', async () => {
+      await openAndPick('elevation-two-lines.kml', 'Ridge', 'Climb');
+      await userEvent.click(button());
+      const draft = useRouteDraftStore.getState().draft!;
+      expect(draft.name).toBe('Ridge and 1 more');
+      expect(draft.points.map((p) => p.elevationMeters)).toEqual([140, 160, 120, 130, 100]);
+      expect(draft.sources[0]).toMatchObject({ fileName: 'KML layers' });
+      expect(window.location.hash).toBe('#/route-builder');
+      expect(await screen.findByRole('region', { name: 'Elevation profile' })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Planned track' })).toHaveTextContent('KML layers');
+    });
+
+    async function withHeldDraft() {
+      await openAndPick('elevation-two-lines.kml', 'Climb');
+      await userEvent.click(button());
+      await screen.findByRole('region', { name: 'Planned track' });
+      window.location.hash = `#${ROUTES.kmlLayers}`;
+      // Leaving the page loses its project: open the file again and pick the other line.
+      await userEvent.upload(await screen.findByTestId('kml-input'), fixtureFile('elevation-two-lines.kml', 'application/vnd.google-earth.kml+xml'));
+      await userEvent.click(await screen.findByRole('checkbox', { name: /^Ridge/ }));
+      await userEvent.click(button());
+      return screen.getByRole('dialog', { name: 'Open in Route Builder' });
+    }
+
+    it('asks what to do with a draft already held; Cancel leaves it and stays', async () => {
+      const dialog = await withHeldDraft();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(useRouteDraftStore.getState().draft!.points).toHaveLength(3);
+      expect(window.location.hash).toBe(`#${ROUTES.kmlLayers}`);
+    });
+
+    it('adds to the end of the draft', async () => {
+      const dialog = await withHeldDraft();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Add to the end of the draft' }));
+      expect(useRouteDraftStore.getState().draft!.points).toHaveLength(6);
+      expect(window.location.hash).toBe('#/route-builder');
+    });
+
+    it('replaces the draft', async () => {
+      const dialog = await withHeldDraft();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Replace the draft' }));
+      const draft = useRouteDraftStore.getState().draft!;
+      expect(draft.name).toBe('Ridge');
+      expect(draft.points).toHaveLength(3);
+      expect(window.location.hash).toBe('#/route-builder');
+    });
   });
 
   it('opens a KMZ with a KML, as that file, and says its icons are not kept', async () => {

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>A line with every altitude 0</name>
+    <Placemark>
+      <name>Flat as Google My Maps writes it</name>
+      <LineString>
+        <coordinates>
+          0.0000,51.5000,0
+          0.0000,51.5010,0
+          0.0000,51.5020,0
+        </coordinates>
+      </LineString>
+    </Placemark>
+  </Document>
+</kml>
