@@ -67,7 +67,7 @@ const TOOLS = [
     to: ROUTES.kmlLayers,
     label: 'KML layers',
     detail:
-      'Open several KML files, merge and regroup their layers, split tracks where they share a road, join pieces into a new track, and save each group as KML.',
+      'Open several KML or KMZ files, merge and regroup their layers, split tracks where they share a road, join pieces into a new track, and save each group as KML.',
   },
 ] as const;
 

@@ -142,7 +142,7 @@ Outcome:
 - Direct conversion dynamically offers GPX, FIT, TCX, and future registered exporters only when their requirements can be satisfied by the normalized KML data.
 - Missing timestamps or unsupported target fields disable incompatible targets or produce explicit loss warnings; the converter never invents time or sensor data.
 - KML styles, polygons, overlays, models, tours, folders, descriptions, and external resources are either mapped through a documented safe rule or reported as unsupported/lost.
-- KMZ and other archive containers remain out of scope until archive size, entry-count, compression-ratio, and external-asset handling are designed separately.
+- (KMZ on the KML layers page: see TD-116.) Other archive containers remain out of scope until archive size, entry-count, compression-ratio, and external-asset handling are designed separately.
 - KML import and conversion remain entirely client-side and never fetch external references embedded in the source document.
 
 ### M6: Additional Formats and PWA Hardening
