@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useActivityStore } from './activityStore';
+import { useTrackSessionStore } from './trackSessionStore';
 import { ActivityError } from '../domain/errors';
 import { parseActivityFile } from '../parsers';
 import { makeActivity } from '../test/helpers/activity';
@@ -17,7 +18,7 @@ function deferredRead() {
   return { finish: (id: string) => resolve({ activity: activity(id), detection: { format: 'gpx', via: 'extension' } }), reject };
 }
 
-afterEach(() => { useActivityStore.getState().clear(); vi.resetAllMocks(); });
+afterEach(() => { useActivityStore.getState().clear(); useTrackSessionStore.getState().clear(); vi.resetAllMocks(); });
 
 describe('asynchronous activity ownership', () => {
   it('keeps the later file when earlier parsing finishes last', async () => {
@@ -93,5 +94,39 @@ describe('stopping a data log (AV-1302)', () => {
     parse.mockImplementationOnce(() => new Promise(() => undefined));
     void useActivityStore.getState().loadFile(file);
     expect(first!.aborted).toBe(true);
+  });
+});
+
+describe('the Track session page has an open activity of its own (AV-1401, TD-115)', () => {
+  it('keeps each store its own activity: a hand-over leaves the viewer its, and each is replaced alone', async () => {
+    const viewer = activity('viewer-file');
+    useActivityStore.getState().setActivity(viewer);
+    // The hand-over: the object itself, which is never changed in place.
+    useTrackSessionStore.getState().setActivity(useActivityStore.getState().activity!);
+    expect(useTrackSessionStore.getState().activity).toBe(viewer);
+
+    // A sport set on the page's copy is a new activity: the viewer's is as it was.
+    useTrackSessionStore.getState().setSport('motorsport');
+    expect(useTrackSessionStore.getState().activity?.metadata.sport).toBe('motorsport');
+    expect(useActivityStore.getState().activity).toBe(viewer);
+    expect(viewer.metadata.sport).toBeUndefined();
+
+    // Opening a file on one page never replaces the other's.
+    const pending = deferredRead();
+    const reading = useTrackSessionStore.getState().loadFile(file);
+    expect(useActivityStore.getState().status).toBe('ready');
+    pending.finish('track-file');
+    await reading;
+    expect(useTrackSessionStore.getState().activity?.id).toBe('track-file');
+    expect(useActivityStore.getState().activity?.id).toBe('viewer-file');
+
+    // Nor does closing it, nor does a read of one invalidate the other's.
+    const viewerRead = deferredRead();
+    const viewerLoad = useActivityStore.getState().loadFile(file);
+    useTrackSessionStore.getState().clear();
+    viewerRead.finish('viewer-second');
+    await viewerLoad;
+    expect(useActivityStore.getState().activity?.id).toBe('viewer-second');
+    expect(useTrackSessionStore.getState().status).toBe('empty');
   });
 });

@@ -3,7 +3,7 @@ import type { Feature, FeatureCollection, LineString, Point } from 'geojson';
 import type { Activity, ActivityLap } from '../domain/activity';
 import { activityToRouteGeoJSON } from '../domain/geojson';
 import { sliceActivity } from '../domain/activitySlice';
-import { alignLaps, comparisonLap, markersAt, type LapComparison } from '../domain/laps/compare';
+import { alignLaps, comparisonLap, markersAt, type AlignOptions, type ComparisonLap, type LapComparison } from '../domain/laps/compare';
 import { timingSamples, type TimingSample } from '../domain/laps/crossings';
 import { lapName, timeLaps, type TimedLap, type TimingResult } from '../domain/laps/timing';
 import { lapPointRange } from '../domain/range';
@@ -29,6 +29,8 @@ export interface ActiveComparison {
   compared: LapOption;
   markers: LapComparisonChoice['markers'];
   aligned: LapComparison;
+  /** AV-1401. The two laps as aligned, for what is drawn along them (the page's *Colour by* gap). */
+  laps: { reference: ComparisonLap; compared: ComparisonLap };
   /** The two laps' lines for the map. */
   lines: RoleCollection<LineString>;
   /** The two markers at the cursor, once there is one. */
@@ -90,7 +92,12 @@ export function defaultComparison(
  * lines: the laps to choose from, what opening the comparison picks, and, while it is open, the laps aligned by
  * distance, their lines for the map and the two markers at the charts' cursor.
  */
-export function useLapComparison(activity: Activity | undefined, timing: LapTiming): LapComparisonView {
+export function useLapComparison(
+  activity: Activity | undefined,
+  timing: LapTiming,
+  /** AV-1401. Which G channels of `activity`'s points are derived, for the charts to say so. */
+  derived?: AlignOptions['derived'],
+): LapComparisonView {
   const comparison = useLapTimingStore((state) => state.comparison);
   const other = useLapTimingStore((state) => state.other);
   const cursorMeters = useLapTimingStore((state) => state.cursorMeters);
@@ -142,8 +149,8 @@ export function useLapComparison(activity: Activity | undefined, timing: LapTimi
     const reference = resolve(comparison.reference);
     const compared = resolve(comparison.compared);
     if (!reference || !compared) return undefined;
-    return { reference, compared, aligned: alignLaps(reference.lap, compared.lap) };
-  }, [comparison, activity, timing.samples, timing.result, other, otherTiming]);
+    return { reference, compared, aligned: alignLaps(reference.lap, compared.lap, { derived }) };
+  }, [comparison, activity, timing.samples, timing.result, other, otherTiming, derived]);
 
   // The lines change with the laps only; the cursor moves just the markers (no re-upload of the lines).
   const lines = useMemo((): RoleCollection<LineString> => {
@@ -168,6 +175,6 @@ export function useLapComparison(activity: Activity | undefined, timing: LapTimi
         return place ? [{ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [place.lon, place.lat] }, properties: { role: which } }] : [];
       }),
     };
-    return { ...view, active: { reference, compared, markers: comparison.markers, aligned: laps.aligned, lines, markerPoints } };
+    return { ...view, active: { reference, compared, markers: comparison.markers, aligned: laps.aligned, laps: { reference: laps.reference.lap, compared: laps.compared.lap }, lines, markerPoints } };
   }, [view, comparison, laps, lines, cursorMeters]);
 }

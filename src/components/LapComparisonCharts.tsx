@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef } from 'react';
-import type { ComparisonRow, LapChannels } from '../domain/laps/compare';
+import type { ComparisonRow, LapChannels, LapComparison } from '../domain/laps/compare';
 import {
   brakePressureUnitLabel,
   formatDistance,
@@ -14,7 +14,6 @@ import {
 import { useLapTimingStore } from '../state/lapTimingStore';
 import { useMeasuredWidth } from './ActivityChart';
 import { COMPARED_COLOR, REFERENCE_COLOR } from './lapComparisonColors';
-import type { ActiveComparison } from './useLapComparison';
 
 const CHART_HEIGHT = 150;
 const PLOT = { left: 52, right: 14, top: 10, bottom: 24 };
@@ -23,8 +22,19 @@ const MAX_DRAWN = 900;
 /** PageUp and PageDown move the cursor this share of the lap. */
 const PAGE_SHARE = 0.1;
 
+/**
+ * AV-1401 (TD-115). What the charts need of the laps: the rows by distance and the lap's name, and the compared
+ * lap's name when there is one. A comparison (`ActiveComparison`) is one; a lap alone (`LapProfile`) is one
+ * without `compared`, and its charts draw the one line and no delta.
+ */
+export interface ChartedLaps {
+  aligned: LapComparison;
+  reference: { legend: string };
+  compared?: { legend: string };
+}
+
 /** The legend: each lap's colour and its name in words (AV-1305). */
-export function ComparisonLegend({ comparison }: { comparison: ActiveComparison }) {
+export function ComparisonLegend({ comparison }: { comparison: ChartedLaps }) {
   const entry = (role: string, color: string, text: string) => (
     <li>
       <span className="lap-compare__swatch" style={{ background: color }} aria-hidden="true" />
@@ -32,9 +42,11 @@ export function ComparisonLegend({ comparison }: { comparison: ActiveComparison 
     </li>
   );
   return (
-    <ul className="lap-compare__legend" aria-label="Legend of the two laps">
-      {entry('Reference', REFERENCE_COLOR, comparison.reference.legend)}
-      {entry('Compared', COMPARED_COLOR, comparison.compared.legend)}
+    <ul className="lap-compare__legend" aria-label={comparison.compared ? 'Legend of the two laps' : 'Legend of the lap'}>
+      {comparison.compared
+        ? entry('Reference', REFERENCE_COLOR, comparison.reference.legend)
+        : entry('Lap', REFERENCE_COLOR, comparison.reference.legend)}
+      {comparison.compared && entry('Compared', COMPARED_COLOR, comparison.compared.legend)}
     </ul>
   );
 }
@@ -51,6 +63,8 @@ interface ChartSpec {
   describe?: (row: ComparisonRow) => string;
   /** A level to mark (the delta's zero). */
   zero?: boolean;
+  /** AV-1401. Keep zero in view without marking it (G: straight-line driving sits at nothing). */
+  includeZero?: boolean;
 }
 
 const rowStep = (rows: ComparisonRow[]) => (rows.length > 1 ? rows[1]!.meters - rows[0]!.meters : 1) || 1;
@@ -73,9 +87,10 @@ function ComparisonChart({
   units,
 }: {
   spec: ChartSpec;
-  comparison: ActiveComparison;
+  comparison: ChartedLaps;
   units: UnitSystem;
 }) {
+  const single = !comparison.compared;
   const cursor = useLapTimingStore((state) => state.cursorMeters);
   const setCursor = useLapTimingStore((state) => state.setCursorMeters);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -91,8 +106,9 @@ function ComparisonChart({
 
   const extent = useMemo(() => {
     const values = drawn.flatMap((row) => Object.values(spec.read(row))).filter((v): v is number => v !== undefined);
-    let min = Math.min(...values, ...(spec.zero ? [0] : []));
-    let max = Math.max(...values, ...(spec.zero ? [0] : []));
+    const withZero = spec.zero || spec.includeZero ? [0] : [];
+    let min = Math.min(...values, ...withZero);
+    let max = Math.max(...values, ...withZero);
     if (!(max > min)) {
       min -= 1;
       max += 1;
@@ -103,6 +119,7 @@ function ComparisonChart({
   const x = (meters: number) => PLOT.left + (length > 0 ? (meters / length) * (width - PLOT.left - PLOT.right) : 0);
   const y = (value: number) => PLOT.top + (1 - (value - extent.min) / (extent.max - extent.min)) * (CHART_HEIGHT - PLOT.top - PLOT.bottom);
   const path = (which: 'reference' | 'compared') => {
+    if (which === 'compared' && single) return '';
     // A lap with no reading for a stretch is drawn in separate runs, never joined across it.
     let d = '';
     let pen = false;
@@ -181,7 +198,7 @@ function ComparisonChart({
       ? `${formatDistance(active.meters, units)}: ${spec.describe(active)}`
       : `${formatDistance(active.meters, units)}: ${[
         ['reference', comparison.reference.legend] as const,
-        ['compared', comparison.compared.legend] as const,
+        ...(comparison.compared ? [['compared', comparison.compared.legend] as const] : []),
       ]
         .map(([which, name]) => {
           const value = spec.read(active)[which];
@@ -191,7 +208,7 @@ function ComparisonChart({
     : 'No point selected';
 
   return (
-    <section className="chart" aria-label={`${spec.title} comparison chart`}>
+    <section className="chart" aria-label={single ? `${spec.title} chart along the lap` : `${spec.title} comparison chart`}>
       <header className="chart__header">
         <h4 className="chart__title">
           {spec.title} ({spec.unit})
@@ -206,7 +223,7 @@ function ComparisonChart({
           viewBox={`0 0 ${width} ${CHART_HEIGHT}`}
           role="slider"
           tabIndex={0}
-          aria-label={`${spec.title}, the two laps by distance along the lap`}
+          aria-label={single ? `${spec.title}, by distance along the lap` : `${spec.title}, the two laps by distance along the lap`}
           aria-orientation="horizontal"
           aria-valuemin={0}
           aria-valuemax={Math.round(length)}
@@ -236,7 +253,7 @@ function ComparisonChart({
             </g>
           ))}
           <path className="chart__line" d={path('reference')} style={{ stroke: REFERENCE_COLOR }} />
-          <path className="chart__line" d={path('compared')} style={{ stroke: COMPARED_COLOR }} />
+          {!single && <path className="chart__line" d={path('compared')} style={{ stroke: COMPARED_COLOR }} />}
           {active && (
             <g className="chart__cursor" data-testid="compare-cursor">
               <line x1={x(active.meters)} x2={x(active.meters)} y1={PLOT.top} y2={CHART_HEIGHT - PLOT.bottom} />
@@ -253,8 +270,11 @@ function ComparisonChart({
  * them, and the time delta (compared less reference: above the zero line is slower), in the map's two colours
  * with one cursor shared by every chart and the map's markers. Written for this, not bent from the activity
  * chart, whose series are one line over the activity's own points.
+ *
+ * AV-1401 (TD-115). Also RPM, gear and lateral and longitudinal G where recorded (G also where derived, said in
+ * the title), and a lap alone (no `compared`): the one line in the reference colour, with no delta.
  */
-export function LapComparisonCharts({ comparison, units }: { comparison: ActiveComparison; units: UnitSystem }) {
+export function LapComparisonCharts({ comparison, units }: { comparison: ChartedLaps; units: UnitSystem }) {
   const { aligned } = comparison;
   const channel = (pick: (channels: LapChannels) => number | undefined, convert: (value: number) => number = (v) => v) => (row: ComparisonRow) => {
     const a = pick(row.reference);
@@ -278,15 +298,27 @@ export function LapComparisonCharts({ comparison, units }: { comparison: ActiveC
           },
         ]
       : []),
-    {
-      key: 'delta',
-      title: 'Time delta',
-      unit: 's',
-      zero: true,
-      read: (row) => ({ compared: row.deltaSeconds }),
-      format: formatGap,
-      describe: (row) => `${formatGap(row.deltaSeconds)}, ${deltaWords(row.deltaSeconds)}`,
-    },
+    ...(aligned.has.rpm ? [{ key: 'rpm', title: 'RPM', unit: 'rpm', read: channel((c) => c.rpm), format: (v: number) => `${Math.round(v)} rpm` }] : []),
+    ...(aligned.has.gear ? [{ key: 'gear', title: 'Gear', unit: 'gear', read: channel((c) => c.gear), format: (v: number) => `gear ${Math.round(v)}` }] : []),
+    ...(aligned.has.lateralG
+      ? [{ key: 'lateral-g', title: `Lateral G${aligned.derived.lateralG ? ' (derived)' : ''}`, unit: 'g', includeZero: true, read: channel((c) => c.lateralG), format: (v: number) => `${v.toFixed(2)} g` }]
+      : []),
+    ...(aligned.has.longitudinalG
+      ? [{ key: 'longitudinal-g', title: `Longitudinal G${aligned.derived.longitudinalG ? ' (derived)' : ''}`, unit: 'g', includeZero: true, read: channel((c) => c.longitudinalG), format: (v: number) => `${v.toFixed(2)} g` }]
+      : []),
+    ...(comparison.compared
+      ? [
+          {
+            key: 'delta',
+            title: 'Time delta',
+            unit: 's',
+            zero: true,
+            read: (row: ComparisonRow) => ({ compared: row.deltaSeconds }),
+            format: formatGap,
+            describe: (row: ComparisonRow) => `${formatGap(row.deltaSeconds)}, ${deltaWords(row.deltaSeconds)}`,
+          },
+        ]
+      : []),
   ];
   const cursor = useLapTimingStore((state) => state.cursorMeters);
   const row = cursor === undefined ? undefined : rowAt(aligned.rows, cursor);
@@ -294,9 +326,11 @@ export function LapComparisonCharts({ comparison, units }: { comparison: ActiveC
     <div className="lap-compare__charts" data-testid="lap-comparison-charts">
       <ComparisonLegend comparison={comparison} />
       <p className="laps__note" data-testid="compare-readout">
-        {row
-          ? `${formatDistance(row.meters, units)} along the lap: ${comparison.reference.legend} ${formatLapTime(row.referenceSeconds)}, ${comparison.compared.legend} ${formatLapTime(row.comparedSeconds)}, ${formatGap(row.deltaSeconds)} (${deltaWords(row.deltaSeconds)}).`
-          : 'Point at a chart, or press its arrow keys, to read both laps at a distance.'}
+        {!row
+          ? `Point at a chart, or press its arrow keys, to read ${comparison.compared ? 'both laps' : 'the lap'} at a distance.`
+          : comparison.compared
+            ? `${formatDistance(row.meters, units)} along the lap: ${comparison.reference.legend} ${formatLapTime(row.referenceSeconds)}, ${comparison.compared.legend} ${formatLapTime(row.comparedSeconds)}, ${formatGap(row.deltaSeconds)} (${deltaWords(row.deltaSeconds)}).`
+            : `${formatDistance(row.meters, units)} along the lap: ${comparison.reference.legend} ${formatLapTime(row.referenceSeconds)}.`}
       </p>
       {specs.map((spec) => (
         <ComparisonChart key={spec.key} spec={spec} comparison={comparison} units={units} />

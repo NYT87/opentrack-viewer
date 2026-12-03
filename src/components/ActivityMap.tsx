@@ -52,7 +52,11 @@ const COMPARE_CASING_LAYER = 'activity-compare-casing';
 const COMPARE_LAYER = 'activity-compare-line';
 const COMPARE_MARKER_SOURCE = 'activity-compare-marker';
 const COMPARE_MARKER_LAYER = 'activity-compare-marker-dot';
+const EMPTY_COLORED: ColoredSegments = { type: 'FeatureCollection', features: [] };
 const EMPTY_COMPARE: FeatureCollection = { type: 'FeatureCollection', features: [] };
+// AV-1401 (TD-115). The route coloured by a value (the Track session's *Colour by*), over the plain route.
+const COLORED_SOURCE = 'activity-colored';
+const COLORED_LAYER = 'activity-colored-line';
 const EDIT_POINT_SOURCE = 'draft-points';
 const EDIT_POINT_LAYER = 'draft-point';
 const TIMING_SOURCE = 'timing-lines';
@@ -65,6 +69,9 @@ const TIMING_END_LAYER = 'timing-lines-end';
  */
 export type TimingLineCollection = FeatureCollection<LineString | Point, { role: 'start' | 'finish' | 'sector' | 'pending' }>;
 const EMPTY_TIMING: TimingLineCollection = { type: 'FeatureCollection', features: [] };
+
+/** AV-1401. Stretches of the route, each with the colour it is drawn in (`#rrggbb`). */
+export type ColoredSegments = FeatureCollection<LineString, { color: string }>;
 
 /** An empty collection, for a map with no editable points. */
 const EMPTY_POINTS: FeatureCollection<Point, EditPointProperties> = {
@@ -221,6 +228,11 @@ export interface ActivityMapProps {
    */
   comparisonLines?: FeatureCollection;
   comparisonMarkers?: FeatureCollection;
+  /**
+   * AV-1401 (TD-115). The route (or the compared lap) in stretches of one colour each, drawn over the plain route;
+   * the lap, the comparison and the marker stay above it. Data only: it never moves the camera.
+   */
+  colorSegments?: ColoredSegments;
   /** AV-1303. True while a line is being drawn: the cursor is a crosshair. */
   drawing?: boolean;
   /** AV-1303. Where the map's centre is, when the camera stops, for placing a line's end with the keyboard. */
@@ -282,6 +294,7 @@ export function ActivityMap({
   timingLines,
   comparisonLines,
   comparisonMarkers,
+  colorSegments,
   drawing,
   onCenterChange,
   fitKey,
@@ -303,6 +316,7 @@ export function ActivityMap({
   const timingLinesRef = useRef(timingLines);
   const comparisonLinesRef = useRef(comparisonLines);
   const comparisonMarkersRef = useRef(comparisonMarkers);
+  const colorSegmentsRef = useRef(colorSegments);
   const unitsRef = useRef(units);
   const scaleRef = useRef<ScaleControl | null>(null);
   // Ends are the viewer's; Route Builder's handles already mark every point.
@@ -326,9 +340,10 @@ export function ActivityMap({
     timingLinesRef.current = timingLines;
     comparisonLinesRef.current = comparisonLines;
     comparisonMarkersRef.current = comparisonMarkers;
+    colorSegmentsRef.current = colorSegments;
     endsRef.current = ends;
     unitsRef.current = units;
-  }, [route, focusRoute, lapRoute, marker, editPoints, timingLines, comparisonLines, comparisonMarkers, ends, units]);
+  }, [route, focusRoute, lapRoute, marker, editPoints, timingLines, comparisonLines, comparisonMarkers, colorSegments, ends, units]);
 
   // The scale follows the unit setting.
   useEffect(() => {
@@ -452,6 +467,16 @@ export function ActivityMap({
           source: ROUTE_SOURCE,
           layout: { 'line-cap': 'round', 'line-join': 'round' },
           paint: { 'line-color': '#4aa3ff', 'line-width': 3.5 },
+        });
+      }
+      if (!map.getSource(COLORED_SOURCE)) {
+        map.addSource(COLORED_SOURCE, { type: 'geojson', data: colorSegmentsRef.current ?? EMPTY_COLORED });
+        map.addLayer({
+          id: COLORED_LAYER,
+          type: 'line',
+          source: COLORED_SOURCE,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': ['get', 'color'], 'line-width': 4.5 },
         });
       }
       if (!map.getSource(FOCUS_SOURCE)) {
@@ -713,6 +738,14 @@ export function ActivityMap({
     const lines = map.getSource(COMPARE_SOURCE);
     if (lines && 'setData' in lines) (lines as GeoJSONSource).setData(comparisonLines ?? EMPTY_COMPARE);
   }, [comparisonLines, isStyleReady]);
+
+  // AV-1401. Data only: colouring the route never moves the camera.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isStyleReady) return;
+    const source = map.getSource(COLORED_SOURCE);
+    if (source && 'setData' in source) (source as GeoJSONSource).setData(colorSegments ?? EMPTY_COLORED);
+  }, [colorSegments, isStyleReady]);
 
   // Apart from the lines, so a cursor move does not re-upload them.
   useEffect(() => {

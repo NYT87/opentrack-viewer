@@ -1964,3 +1964,23 @@ input[type='range'].privacy-trim__handle { appearance: none; -webkit-appearance:
 .lap-compare__charts { display: flex; flex-direction: column; gap: 4px; }
 .lap-compare__charts .chart { padding: 6px 0 10px; }
 .lap-compare__charts .lap-compare__legend { padding: 0; }
+
+/* AV-1401 (TD-115). Track session: the header, the map large beside the laps, the charts full width. */
+.track-session__content { display: flex; flex-direction: column; gap: 20px; max-width: 1480px; margin: 0 auto; padding: 20px; min-width: 0; }
+.track-header__top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
+.track-header__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.track-session__main { display: grid; gap: 20px; min-width: 0; align-items: start; }
+/* Wide: the map takes the larger share, the laps sit beside it. Narrow: the map, then the laps. */
+.track-session__main.has-laps { grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); }
+.track-session__map .map { height: clamp(380px, 68vh, 760px); }
+.track-session__colour { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 16px 12px; font-size: var(--text-reading); }
+.track-session__colour .lap-compare__legend { padding: 0; }
+.track-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.track-legend__bar { display: inline-block; width: 120px; height: 8px; border-radius: 4px; }
+@media (max-width: 1100px) {
+  .track-session__main.has-laps { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 860px) {
+  .track-session__map .map { height: 50vh; }
+  .track-session__content { padding: 12px; }
+}

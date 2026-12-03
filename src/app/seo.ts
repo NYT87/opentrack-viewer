@@ -80,6 +80,13 @@ const ROUTE_METADATA: Record<string, RouteMetadata> = {
       'Turn a GPX, FIT, TCX or KML activity into a short video of the route drawing itself over a ' +
       'map. The video is made in this browser tab; the activity is never uploaded.',
   },
+  [ROUTES.trackSession]: {
+    title: `Track session: laps and channels — ${SITE_NAME}`,
+    // Describes the tool, never a session someone has open.
+    description:
+      'Open a motorsport or track-day log and see its laps first: lap times, a large track map, and speed, ' +
+      'throttle, brake, RPM, gear and G along a lap. Everything is read in this browser tab; nothing is uploaded.',
+  },
   [ROUTES.guides]: {
     title: `Guides for video editors — ${SITE_NAME}`,
     description:
