@@ -2075,6 +2075,24 @@ Acceptance criteria:
 - **Privacy.** Nothing leaves the device; nothing new is stored.
 - Tests: the route and the entry points; the hand-over as a copy (the viewer keeps its activity, the page's file replaced independently); the header figures on a known session; *Colour by*; one cursor across the charts and the map; a file with no timed route; a browser test opening a motorsport log fixture to the lap table, selecting a lap, and reading the charts.
 
+
+#### AV-1402: Track Session Analysis: a G-G Diagram, a Sector Grid, and Corners Found Along the Lap
+
+Dependencies: AV-1401
+
+GitHub issue #80. The Track session page charts channels along a lap; it does not yet say how the grip was used, where each sector was lost, or what happened in each corner.
+
+Acceptance criteria:
+- **Pure analysis.** Corner finding, corner figures, the sector grid and the G-G envelope are pure functions in `src/domain/laps/` (no DOM), on the aligned rows (`LapComparison`) and the `TimingResult`. Every threshold is a named, exported constant, stated in the TD.
+- **Which laps.** The *reference* is the comparison's reference lap while two laps are compared, else the lap the page charts (the one picked in the lap table, else the best). The *other* lap is the compared lap while comparing, else none.
+- **G-G diagram.** An SVG friction circle (the overlay G plot's geometry: `gPlotPoint`, `gRings`, lateral across, positive right; longitudinal up, positive forwards), the range the next whole g above the lap's largest G (at least 1 g). The charted lap's points (the compared lap while comparing, else the reference) shaded by speed in the map's speed palette, with the reference lap's outline (its envelope: the largest G in each of `GG_ENVELOPE_BINS` directions) while comparing. The point at the shared cursor is marked. "(derived)" in the title when either G is derived (TD-109). A text summary (the largest braking, acceleration and cornering G of each lap shown). Shown only where the laps have both G channels (recorded or derived).
+- **Sector grid.** Shown when the timing has sector lines: rows of timed laps, columns of sectors, each cell its time and its gap to the column's best (`+0.31`), the column's best said "best" in words (not colour alone), a theoretical best row, and each lap's gap to the theoretical best. A missing sector reads "—".
+- **Corners.** Found on the reference lap's speed along distance (smoothed over `CORNER_SMOOTH_METERS`): a local minimum whose speed is at least `CORNER_MIN_DROP_MPS` below the highest speed on each side before the next deeper minimum (its prominence), corners closer than `CORNER_MIN_GAP_METERS` merged into the slower. Numbered 1, 2, … along the lap. A lap without a speed channel has no corners, and says so.
+- **Corner figures.** For each corner and each lap shown: entry speed (at the braking point, else at the speed maximum before the corner), braking point (metres along the lap where braking starts before the apex: from the brake channel, the start of the run above `BRAKE_ON_BAR` bar or `BRAKE_ON_PERCENT` %; else from longitudinal G, the start of the run below `-BRAKE_G`; else none, "—"), minimum speed, and exit speed (`CORNER_EXIT_METERS` after the apex, or the next corner's start if sooner). While comparing, the other lap's figures beside the reference's with the difference. In a table, the reader's units.
+- **Selecting a corner** (a button per corner row, keyboard reachable, `aria-pressed`) zooms the map to that corner's stretch (`focusRoute`) and the charts along the lap to the same stretch of distance; *Whole lap* (and picking another lap or comparison) clears it. The shared cursor keeps working inside the stretch.
+- **Privacy.** Nothing leaves the device; nothing new is stored.
+- Tests: corners on a synthetic lap with known minima (and a shallow dip that is not one, two close minima merged); braking point from brake and from G, and none; entry, minimum and exit speeds; the sector grid's bests, gaps and theoretical best, and a missing sector; the G-G points, range and the reference envelope; the page showing each section only when its data is there; a browser test opening a motorsport fixture, selecting a corner, and reading the map's and charts' zoom (the charts' distance range) and *Whole lap*.
+
 ### Epic E15: KML Layers and the Route Builder
 
 Milestone M14 (GitHub milestone 4). The KML layers page (`/kml-layers`) opens KMZ as well as KML, deletes single items, hands picked tracks to the Route Builder, and both pages chart the elevation of what is picked or drafted.

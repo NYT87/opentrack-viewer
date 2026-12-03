@@ -7,6 +7,7 @@ import {
   lapPoints,
   markersAt,
   metersAtTime,
+  nearestRow,
   positionAt,
   positionAtTime,
   secondsAt,
@@ -142,5 +143,16 @@ describe('where the two markers are at a cursor (AV-1305, TD-113)', () => {
     near(byTime.compared, onCircle((Math.PI / 2) * 0.8));
     // The cursor moving moves both.
     near(markersAt(fast, slow, 2 * quarter, 'time').compared, onCircle(Math.PI * 0.8));
+  });
+});
+
+describe('the row nearest a distance (AV-1402)', () => {
+  const { rows } = alignLaps(lapOf({ speed: 20 }), lapOf({ speed: 20 }));
+  it('is the row at or either side of the distance, held at the ends, and nothing with no rows', () => {
+    expect(nearestRow(rows, 10.4)!.meters).toBe(10);
+    expect(nearestRow(rows, 10.6)!.meters).toBe(11);
+    expect(nearestRow(rows, -5)!.meters).toBe(0);
+    expect(nearestRow(rows, 1e9)).toBe(rows.at(-1));
+    expect(nearestRow([], 3)).toBeUndefined();
   });
 });

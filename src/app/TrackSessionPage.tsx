@@ -1,9 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ErrorPanel, WarningList } from '../components/ErrorPanel';
 import { FileDropZone } from '../components/FileDropZone';
+import { CornerTable } from '../components/CornerTable';
+import { GgDiagram } from '../components/GgDiagram';
 import { ComparisonLegend, LapComparisonCharts } from '../components/LapComparisonCharts';
 import { LapTimingPanel } from '../components/LapTimingPanel';
 import { MapPlaceholder } from '../components/MapPlaceholder';
+import { SectorGrid } from '../components/SectorGrid';
 import { ACTIVITY_TITLE_ID } from '../components/SummaryPanel';
 import { StatGrid } from '../components/StatGrid';
 import { gapExtent, gapSegments, PALETTE_GRADIENT, speedRange, speedSegments, type ColorBy } from '../components/trackColors';
@@ -15,9 +18,12 @@ import { ACTIVITY_SPORT_LABELS, type Activity, type ActivitySport } from '../dom
 import { activityTitle } from '../domain/activityTitle';
 import { activityToRouteGeoJSON, pointToGeoJSON } from '../domain/geojson';
 import { sliceActivity } from '../domain/activitySlice';
-import { speedUnitLabel, toDisplaySpeed } from '../domain/units';
+import { formatDistance, speedUnitLabel, toDisplaySpeed } from '../domain/units';
 import { lapPointRange } from '../domain/range';
-import { metersAtTime, type ComparisonLap } from '../domain/laps/compare';
+import { metersAtTime, secondsAt, type ComparisonLap } from '../domain/laps/compare';
+import { CORNER_MIN_DROP_MPS, findCorners, hasSpeed } from '../domain/laps/corners';
+import { ggPoints } from '../domain/laps/gg';
+import { sectorGrid } from '../domain/laps/sectorGrid';
 import { deriveGForces, deriveSpeed } from '../domain/series';
 import { selectViewerState } from '../state/activityStore';
 import { activePointIndex, useInteractionStore } from '../state/interactionStore';
@@ -100,6 +106,7 @@ export function TrackSessionPage() {
   const comparison = useLapComparison(chartActivity, timing, derived);
   const profile = useLapProfile(chartActivity, timing, derived);
   const charted = comparison.active ?? profile;
+  const comparedLegend = comparison.active?.compared.legend;
 
   const timingMode = useLapTimingStore((state) => state.mode);
   const timingStart = useLapTimingStore((state) => state.start);
@@ -116,6 +123,12 @@ export function TrackSessionPage() {
   // A new lap (or a new pair) starts with no cursor: a distance on one lap is not one on another.
   const alignedKey = charted?.aligned;
   useEffect(() => useLapTimingStore.getState().setCursorMeters(undefined), [alignedKey]);
+
+  // AV-1402. The corners of the charted lap (the reference while comparing) and the one picked. The pick is kept with
+  // the lap it was made on, so a new lap or pair clears it in the same render, never one with a stale corner.
+  const [pickedCorner, setPickedCorner] = useState<{ aligned: unknown; number: number } | undefined>();
+  const corners = useMemo(() => (alignedKey ? findCorners(alignedKey.rows) : []), [alignedKey]);
+  const selectedCorner = pickedCorner?.aligned === alignedKey ? corners.find((corner) => corner.number === pickedCorner?.number) : undefined;
 
   const route = useMemo(
     () => (activity ? activityToRouteGeoJSON(activity) : { featureCollection: { type: 'FeatureCollection' as const, features: [] }, sourceIndices: [], isEmpty: true }),
@@ -157,6 +170,22 @@ export function TrackSessionPage() {
     const slice = range ? sliceActivity(activity, range) : undefined;
     return slice?.ok ? activityToRouteGeoJSON(slice.activity) : undefined;
   }, [activity, selectedLapIndex, timing.result, timing.selectionIndexes, timing.highlightLaps]);
+
+  // AV-1402. The map zooms to the picked corner's stretch of the reference lap, when that lap is this file's.
+  const cornerLap = comparison.active ? (referenceSession === 'this' ? referenceLap : undefined) : profileLap;
+  const cornerRoute = useMemo(() => {
+    if (!activity || !cornerLap || !selectedCorner) return undefined;
+    const at = (meters: number) => cornerLap.startMs + secondsAt(cornerLap, meters) * 1000;
+    const range = lapPointRange(activity, { index: 0, startTime: new Date(at(selectedCorner.startMeters)), endTime: new Date(at(selectedCorner.endMeters)) });
+    const slice = range ? sliceActivity(activity, range) : undefined;
+    return slice?.ok ? activityToRouteGeoJSON(slice.activity) : undefined;
+  }, [activity, cornerLap, selectedCorner]);
+  // AV-1402: the G-G diagram where either lap shown has G (a lap of the other file has the G it recorded, not a derived one).
+  const showGg = useMemo(
+    () => (charted ? ggPoints(charted.aligned.rows, 'reference').length > 0 || (comparedLegend !== undefined && ggPoints(charted.aligned.rows, 'compared').length > 0) : false),
+    [charted, comparedLegend],
+  );
+  const chartWindow = useMemo((): [number, number] | undefined => (selectedCorner ? [selectedCorner.startMeters, selectedCorner.endMeters] : undefined), [selectedCorner]);
 
   // Colour by: plain, speed, or the gap while two laps are compared.
   const [colorBy, setColorBy] = useState<ColorBy>('plain');
@@ -260,6 +289,8 @@ export function TrackSessionPage() {
   const timed = !route.isEmpty && timing.samples.length >= 2;
   const hasChannels = charted ? Object.values(charted.aligned.has).some(Boolean) : false;
   const topSpeed = speedScale?.top;
+  // AV-1402: the G-G diagram where the laps have both G channels, the sector grid where there are sector lines.
+  const grid = timed && sectorGrid(timing.result);
 
   return (
     <main className="viewer track-session">
@@ -316,6 +347,7 @@ export function TrackSessionPage() {
                   route={route}
                   // The amber lap would cover the colours on a circuit, so it waits while the route is coloured.
                   lapRoute={effectiveColorBy === 'plain' ? lapRoute : undefined}
+                  focusRoute={cornerRoute}
                   marker={marker}
                   basemapEnabled={basemapEnabled}
                   onRouteHover={handleRouteHover}
@@ -351,11 +383,40 @@ export function TrackSessionPage() {
           )}
         </div>
 
+        {timed && charted && (
+          <section className="box" aria-label="Corners">
+            <h3 className="laps__title">Corners</h3>
+            {corners.length > 0 ? (
+              <CornerTable
+                corners={corners}
+                aligned={charted.aligned}
+                reference={charted.reference.legend}
+                compared={comparedLegend}
+                units={unitSystem}
+                selected={selectedCorner?.number}
+                onSelect={(number) => setPickedCorner(number === undefined ? undefined : { aligned: alignedKey, number })}
+              />
+            ) : (
+              <p className="laps__note" data-testid="no-corners">
+                {hasSpeed(charted.aligned.rows)
+                  ? `No corner found on this lap: the speed never falls by ${toDisplaySpeed(CORNER_MIN_DROP_MPS, unitSystem).toFixed(0)} ${speedUnitLabel(unitSystem)} and rises again.`
+                  : 'No speed along this lap to find corners by.'}
+              </p>
+            )}
+          </section>
+        )}
+
         {timed && (
           <section className="box" aria-label="Charts along the lap">
             <h3 className="laps__title">Charts along the lap</h3>
+            {selectedCorner && (
+              <p className="laps__note" data-testid="corner-zoom-note">
+                Zoomed to corner {selectedCorner.number}: {formatDistance(selectedCorner.startMeters, unitSystem)} to {formatDistance(selectedCorner.endMeters, unitSystem)} along the lap.
+                {!cornerRoute && ' The map keeps its view: this lap is not of the route it shows.'}
+              </p>
+            )}
             {charted && hasChannels ? (
-              <LapComparisonCharts comparison={charted} units={unitSystem} />
+              <LapComparisonCharts comparison={charted} units={unitSystem} stretch={chartWindow} />
             ) : (
               <p className="laps__note" data-testid="no-lap-charts">
                 {charted
@@ -366,6 +427,22 @@ export function TrackSessionPage() {
               </p>
             )}
           </section>
+        )}
+
+        {(grid || showGg) && (
+          <div className="track-session__analysis">
+            {charted && showGg && (
+              <section className="box" aria-label="G-G diagram">
+                <GgDiagram aligned={charted.aligned} reference={charted.reference.legend} compared={comparedLegend} units={unitSystem} />
+              </section>
+            )}
+            {grid && (
+              <section className="box" aria-label="Sector grid">
+                <h3 className="laps__title">Sector grid</h3>
+                <SectorGrid result={timing.result} />
+              </section>
+            )}
+          </div>
         )}
       </div>
     </main>

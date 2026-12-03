@@ -14,6 +14,29 @@ function logCsv(speeds: number[]): Buffer {
   return Buffer.from(['Time (s),Latitude,Longitude,Speed (km/h),RPM,Gear,Throttle (%),Brake (bar)', ...rows].join('\n'));
 }
 
+/**
+ * AV-1402. Three laps of a 800 m circle (a lap of 5 km, large enough that a corner is a real zoom for the map) at
+ * 40 m/s with a 16 m/s corner a quarter and three quarters round each, the speed in km/h.
+ */
+const BIG_R = 800;
+const BIG_LINE = { a: { lat: 40, lon: -3 }, b: { lat: 40.012, lon: -3 } };
+function cornerLogCsv(): Buffer {
+  const slowAt = (theta: number) => {
+    const turn = ((theta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    return Math.abs(turn - Math.PI / 2) < 0.06 || Math.abs(turn - (3 * Math.PI) / 2) < 0.06 ? 16 : 40;
+  };
+  const rows: string[] = [];
+  let theta = -0.2;
+  for (let i = 0; theta <= 6 * Math.PI + 0.2; i += 1) {
+    const lat = 40 + (BIG_R * Math.cos(theta)) / 111_320;
+    const lon = -3 + (BIG_R * Math.sin(theta)) / (111_320 * Math.cos((40 * Math.PI) / 180));
+    const speed = slowAt(theta);
+    rows.push([(i / 10).toFixed(1), lat.toFixed(7), lon.toFixed(7), (speed * 3.6).toFixed(1), '4000', '2', '60', '0'].join(','));
+    theta += speed / BIG_R / 10;
+  }
+  return Buffer.from(['Time (s),Latitude,Longitude,Speed (km/h),RPM,Gear,Throttle (%),Brake (bar)', ...rows].join('\n'));
+}
+
 async function openLog(page: Page, name: string, data: Buffer) {
   await page.getByTestId('file-input').setInputFiles({ name, mimeType: 'text/csv', buffer: data });
   const dialog = page.getByRole('dialog', { name: 'Choose the columns' });
@@ -88,4 +111,59 @@ test('hands the viewer\'s activity over as a copy: the viewer keeps its own, and
   await page.getByRole('menuitem', { name: 'File viewer' }).click();
   await expect(page).toHaveURL(/#\/viewer$/);
   await expect(page.getByRole('region', { name: 'Activity overview' })).toContainText('viewer-file.csv');
+});
+
+test('selects a corner: the map and the charts zoom to its stretch, and Whole lap brings the lap back (AV-1402)', async ({ page }) => {
+  await page.getByRole('banner').getByRole('button', { name: /Tools/ }).click();
+  await page.getByRole('menuitem', { name: 'Track session' }).click();
+  await expect(page).toHaveURL(/#\/track-session$/);
+  await page.evaluate(
+    ([key, start]) => localStorage.setItem(key, JSON.stringify([{ id: 'e2e-big', mode: 'circuit', start, sectors: [], savedAt: 2 }])),
+    [TIMING_LINES_STORAGE_KEY, BIG_LINE] as const,
+  );
+  await openLog(page, 'corners.csv', cornerLogCsv());
+  await page.getByRole('region', { name: 'Lap timing' }).getByRole('button', { name: 'Use', exact: true }).click();
+
+  const corners = page.getByRole('region', { name: 'Corners' });
+  await expect(corners.getByRole('button', { name: /^Corner \d+$/ })).toHaveCount(2);
+  await expect(corners.getByRole('table')).toContainText('km/h');
+  // The sector grid needs sector lines and there are none here; the G-G diagram is derived from speed and heading.
+  await expect(page.getByRole('region', { name: 'Sector grid' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'G-G diagram' }).getByRole('heading', { name: 'G-G diagram (derived)' })).toBeVisible();
+
+  const speed = page.getByTestId('compare-speed-chart-svg');
+  const range = async (): Promise<[number, number]> => [Number(await speed.getAttribute('aria-valuemin')), Number(await speed.getAttribute('aria-valuemax'))];
+  const [, lapLength] = await range();
+  expect(lapLength).toBeGreaterThan(4500);
+  // The map's scale bar is its zoom: it reads fewer metres to the pixel once the map is fitted to a corner.
+  const scale = page.locator('.maplibregl-ctrl-scale');
+  // (it starts at the whole world until the map has fitted the route)
+  await expect(scale).toHaveText(/^\d+\s*(m|km)$/);
+  // The fit to the route glides for half a second; read the zoom once it has.
+  await page.waitForTimeout(800);
+  // Metres per pixel of the scale bar: smaller is closer in.
+  const metersPerPixel = async () => {
+    const [, value, unit] = /^(\d+)\s*(m|km)$/.exec((await scale.textContent()) ?? '') ?? [];
+    return (Number(value) * (unit === 'km' ? 1000 : 1)) / ((await scale.boundingBox())?.width ?? 1);
+  };
+  const whole = await metersPerPixel();
+
+  await corners.getByRole('button', { name: 'Corner 2' }).click();
+  await expect(corners.getByRole('button', { name: 'Corner 2' })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await range())[1] - (await range())[0]).toBeLessThan(lapLength / 2);
+  const [from, to] = await range();
+  expect(from).toBeGreaterThan(lapLength / 2 - 400);
+  expect(to).toBeLessThan(lapLength);
+  await expect.poll(metersPerPixel).toBeLessThan(whole / 2);
+
+  // The cursor works inside the stretch.
+  await speed.focus();
+  await page.keyboard.press('End');
+  await expect(speed).toHaveAttribute('aria-valuenow', String(to));
+
+  await corners.getByRole('button', { name: 'Whole lap' }).click();
+  await expect(corners.getByRole('button', { name: 'Corner 2' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(speed).toHaveAttribute('aria-valuemin', '0');
+  await expect(speed).toHaveAttribute('aria-valuemax', String(lapLength));
+  await expect.poll(metersPerPixel).toBeGreaterThan(whole * 0.8);
 });
