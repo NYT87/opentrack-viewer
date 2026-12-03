@@ -40,6 +40,8 @@ device identifier is committed here (plan §13, Fixture Policy).
 | `make-overlay-fixtures.mjs` | The generator for the two files above. The GPX half needs only Node (`--gpx-only`). |
 | `malformed.tcx` | Unclosed elements; must fail as `invalid_tcx_xml`. |
 | `route-linestring.kml` | An untimed `LineString` with altitudes, a `Style`, and a CDATA description holding `<b>`, `<img>` and `<script>` — which must come out as plain text with the script's body gone. |
+| `elevation-two-lines.kml` | Two untimed `LineString`s with altitudes that join end to start (100, 130, 120 m then 120, 160, 140 m): the KML elevation chart and the hand-over to the Route Builder. |
+| `elevation-zeros.kml` | One `LineString` whose every altitude is 0, as Google My Maps writes it: no elevation. |
 | `track-timed.kml` | A `gx:Track` with five `<when>`/`<gx:coord>` pairs and `gx:SimpleArrayData` heart rate, cadence and power, as Google Earth and Garmin write them. The timed fixture, so FIT and TCX conversion can be tested. |
 | `paused-track.kml` | A `gx:MultiTrack` holding two tracks 3.5 km apart: two segments, and the gap is not distance. |
 | `multi-segment.kml` | A `Folder` with a dated `LineString` placemark, a `MultiGeometry` of two `LineString`s and a `Point`, and a point-only placemark: three segments, two declined points, one ignored placemark date, and a document name that wins over the first leg's. |

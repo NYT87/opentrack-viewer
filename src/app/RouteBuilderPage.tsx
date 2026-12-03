@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import type { FeatureCollection, Point } from 'geojson';
 import { WarningList } from '../components/ErrorPanel';
+import { ElevationProfile } from '../components/ElevationProfile';
 import { MapPlaceholder } from '../components/MapPlaceholder';
 import { PlannedTrackExport } from '../components/PlannedTrackExport';
 import { TrackMerge, type PlannedTrackOutcome } from '../components/TrackMerge';
@@ -162,6 +163,12 @@ export function RouteBuilderPage() {
     setWanted((current) => ({ ...forThisDraft(current), draftId: draft?.id, fromId, toId }));
 
   const track = useMemo(() => (draft ? draftToActivity(draft) : undefined), [draft]);
+  /** AV-1503. The chart's cursor, kept with the draft's activity it was read from so an edit cannot leave it on another track. */
+  const [hover, setHover] = useState<{ track: Activity; index: number }>();
+  const hoverMarker = useMemo(
+    () => (track?.ok && hover?.track === track.value ? pointToGeoJSON(track.value.points[hover.index]) : NO_MARKER),
+    [track, hover],
+  );
   const route = useMemo(
     () => (track?.ok ? activityToRouteGeoJSON(track.value) : EMPTY_ROUTE_GEOMETRY),
     [track],
@@ -397,7 +404,7 @@ export function RouteBuilderPage() {
                 <ActivityMap
                   route={route}
                   lapRoute={section?.geometry}
-                  marker={NO_MARKER}
+                  marker={hoverMarker}
                   basemapEnabled={basemapEnabled}
                   editPoints={editPoints}
                   onPointClick={editing ? handlePointClick : undefined}
@@ -407,6 +414,15 @@ export function RouteBuilderPage() {
                 />
               </Suspense>
             </section>
+
+            {track?.ok && (
+              <ElevationProfile
+                activity={track.value}
+                units={unitSystem}
+                emptyText="This route has no elevation"
+                onHoverPoint={(index) => setHover(index === undefined ? undefined : { track: track.value, index })}
+              />
+            )}
 
             {editing && <PointEditor
               draft={draft}

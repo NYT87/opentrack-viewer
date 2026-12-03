@@ -1,8 +1,10 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { Feature, FeatureCollection } from 'geojson';
+import { useNavigate } from 'react-router-dom';
 import { download } from '../components/ExportPanel';
 import { FileDropZone } from '../components/FileDropZone';
 import { MapPlaceholder } from '../components/MapPlaceholder';
+import { ElevationProfile } from '../components/ElevationProfile';
 import { Modal } from '../components/Modal';
 import {
   EMPTY_PROJECT,
@@ -27,7 +29,11 @@ import {
 } from '../kml/kmlLayers';
 import type { KmlCoord } from '../kml/kmlGeometry';
 import { isZip, readKmz } from '../kml/kmz';
+import { pickedLinesToActivity } from '../kml/kmlActivity';
+import { draftFromActivity } from '../domain/routeDraft';
 import { useInteractionStore } from '../state/interactionStore';
+import { useRouteDraftStore } from '../state/routeDraftStore';
+import { ROUTES } from './routes';
 
 const KmlMap = lazy(() => import('../components/KmlMap').then((m) => ({ default: m.KmlMap })));
 
@@ -94,6 +100,14 @@ export function boxOf(coords: KmlCoord[]): [number, number, number, number] {
  */
 export function KmlLayersPage() {
   const basemapEnabled = useInteractionStore((state) => state.basemapEnabled);
+  const unitSystem = useInteractionStore((state) => state.unitSystem);
+  const navigate = useNavigate();
+  const importTrack = useRouteDraftStore((state) => state.importTrack);
+  const clearDraft = useRouteDraftStore((state) => state.clear);
+  /** AV-1504. Open while the reader chooses what to do with the draft the Route Builder already holds. */
+  const [handOver, setHandOver] = useState(false);
+  /** AV-1503. The chart's cursor, kept with the activity it was read from so an edit cannot leave it on another track. */
+  const [hover, setHover] = useState<{ track: unknown; index: number }>();
   const [project, setProject] = useState<KmlProject>(EMPTY_PROJECT);
   const [selLines, setSelLines] = useState<number[]>([]);
   const [notes, setNotes] = useState<string[]>([]);
@@ -195,6 +209,25 @@ export function KmlLayersPage() {
 
   const toggleLine = (id: number) => setSelLines((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
+  // The picked lines as the one track Join would make (AV-1503): charted here, handed over by AV-1504.
+  const picked = useMemo(() => pickedLinesToActivity(project, liveSel), // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, selLines]);
+  const hoverPoint = hover && hover.track === picked ? picked?.points[hover.index] : undefined;
+  const marker: [number, number] | undefined = hoverPoint ? [hoverPoint.lon!, hoverPoint.lat!] : undefined;
+
+  /** AV-1504. Through the Route Builder's own import, then to its page; a refusal is said here and nothing moves. */
+  const openInBuilder = (replace: boolean) => {
+    setHandOver(false);
+    if (!picked) return;
+    // Checked before the held draft is let go, so a refusal cannot cost the reader their draft.
+    const check = draftFromActivity(picked);
+    if (!check.ok) return commit(project, check.error.message);
+    if (replace) clearDraft();
+    const result = importTrack(picked);
+    if (!result.ok) return commit(project, result.error.message);
+    navigate(ROUTES.routeBuilder);
+  };
+
   const data = useMemo<FeatureCollection>(() => {
     const features: Feature[] = [];
     for (const l of project.layers)
@@ -257,9 +290,29 @@ export function KmlLayersPage() {
           <>
             <section className="box" aria-label="KML map" ref={mapRef}>
               <Suspense fallback={<MapPlaceholder reason="loading" />}>
-                <KmlMap data={data} basemapEnabled={basemapEnabled} view={view} onLineClick={toggleLine} />
+                <KmlMap data={data} basemapEnabled={basemapEnabled} view={view} onLineClick={toggleLine} marker={marker} />
               </Suspense>
             </section>
+
+            {picked && (
+              <ElevationProfile
+                activity={picked}
+                units={unitSystem}
+                emptyText="These lines have no elevation"
+                onHoverPoint={(index) => setHover(index === undefined ? undefined : { track: picked, index })}
+              />
+            )}
+
+            {handOver && (
+              <Modal title="Open in Route Builder" closeLabel="Close" onClose={() => setHandOver(false)}>
+                <p>The Route Builder already holds a track. What should become of it?</p>
+                <p className="video__actions">
+                  <button type="button" className="button button--primary" onClick={() => openInBuilder(true)}>Replace the draft</button>
+                  <button type="button" className="button" onClick={() => openInBuilder(false)}>Add to the end of the draft</button>
+                  <button type="button" className="button" onClick={() => setHandOver(false)}>Cancel</button>
+                </p>
+              </Modal>
+            )}
 
             {picking && (
               <Modal title={PICK[picking].title} closeLabel="Close" onClose={() => setPicking(undefined)}>
@@ -414,6 +467,11 @@ export function KmlLayersPage() {
                   disabled={!liveSel.length} onClick={() => setPicking('join')}>
                   <Icon d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
                 </button>
+                <button type="button" className="icon-button" aria-label="Open in Route Builder"
+                  title="Open the picked lines, joined, in the Route Builder. This page's work is not kept."
+                  disabled={!picked} onClick={() => (useRouteDraftStore.getState().draft?.points.length ? setHandOver(true) : openInBuilder(false))}>
+                  <Icon d="M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7.5 15.5C12 13 8 10 16.5 9" />
+                </button>
                 <button type="button" className="icon-button" aria-label="Clear picks" title="Clear picks"
                   disabled={!liveSel.length} onClick={() => setSelLines([])}>
                   <Icon d="M18 6L6 18M6 6l12 12" />
@@ -423,7 +481,7 @@ export function KmlLayersPage() {
                   <Icon d={TRASH} />
                 </button>
               </div>
-              <p>Pick lines here or on the map. The number is the order Join follows.</p>
+              <p>Pick lines here or on the map. The number is the order Join follows. Open in Route Builder leaves this page, and its work is not kept.</p>
               <ul className="kml-list">
                 {lines.map(({ feature: f, layer: l }) => {
                   const n = liveSel.indexOf(f.id);

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 // The page draws the draft on a map once there is one, and jsdom has no WebGL.
@@ -1377,5 +1377,53 @@ describe('one preview per edit (AV-1108)', () => {
       vi.doUnmock('../domain/routeDraft');
       vi.resetModules();
     }
+  });
+});
+
+describe('the elevation chart (AV-1503)', () => {
+  const hold = (elevations: (number | undefined)[]) => {
+    const handed = draftFromActivity(
+      makeActivity(elevations.map((e, i) => ({ lat: 10 + i * 0.001, lon: 20, ...(e === undefined ? {} : { elevationMeters: e }) }))),
+      { name: 'Hills' },
+    );
+    if (!handed.ok) throw new Error('draft expected');
+    act(() => useRouteDraftStore.getState().setDraft(handed.value));
+    window.location.hash = '#/route-builder';
+  };
+
+  it('charts the draft, follows an edit, and marks the map at the cursor', async () => {
+    hold([100, 130, 120]);
+    render(<App />);
+    const profile = await screen.findByRole('region', { name: 'Elevation profile' });
+    expect(within(profile).getByText('Highest').nextSibling).toHaveTextContent('130 m');
+
+    act(() => {
+      useRouteDraftStore.getState().addPoint({ lat: 10.003, lon: 20, elevationMeters: 200 });
+    });
+    expect(within(screen.getByRole('region', { name: 'Elevation profile' })).getByText('Highest').nextSibling).toHaveTextContent('200 m');
+
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    const slider = screen.getByRole('slider', { name: 'Elevation chart' });
+    slider.focus();
+    fireEvent.keyDown(slider, { key: 'End' });
+    await waitFor(() => expect((map.getSource('activity-marker')?.data as { features: unknown[] }).features).toHaveLength(1));
+    fireEvent.mouseLeave(slider);
+    await waitFor(() => expect((map.getSource('activity-marker')?.data as { features: unknown[] }).features).toHaveLength(0));
+  });
+
+  it('says the route has no elevation rather than charting a flat line', async () => {
+    hold([undefined, undefined, undefined]);
+    render(<App />);
+    expect(await screen.findByText('This route has no elevation')).toBeInTheDocument();
+    expect(screen.queryByTestId('elevation-chart-svg')).not.toBeInTheDocument();
+  });
+
+  it('has no chart without a draft', async () => {
+    window.location.hash = '#/route-builder';
+    render(<App />);
+    await screen.findByRole('region', { name: 'Start a track' });
+    expect(screen.queryByRole('region', { name: 'Elevation profile' })).not.toBeInTheDocument();
   });
 });

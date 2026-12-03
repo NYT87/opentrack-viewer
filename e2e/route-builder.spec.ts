@@ -1,5 +1,6 @@
 import { expect, test, type Request } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { RIDE_PATH } from './helpers/overlayFixtures';
 import { addFirstTrack } from './helpers/routeBuilder';
 
@@ -332,4 +333,21 @@ test('exports the planned track as a GPX that the viewer reads back as the same 
     expect(request.method(), request.url()).toBe('GET');
     expect(request.postData(), request.url()).toBeNull();
   }
+});
+
+test('charts the planned track’s elevation under its map, and takes the chart away with the track (AV-1503)', async ({ page }) => {
+  await page.goto('./#/route-builder');
+  await addFirstTrack(page, join(process.cwd(), 'src/test/fixtures/route-linestring.kml'));
+  const profile = page.getByRole('region', { name: 'Elevation profile' });
+  await expect(profile.getByTestId('elevation-chart-svg')).toBeVisible();
+  await expect(profile.getByText('Highest', { exact: true }).locator('xpath=following-sibling::dd')).toHaveText('120 m');
+  await expect(profile.getByText('Lowest', { exact: true }).locator('xpath=following-sibling::dd')).toHaveText('95 m');
+
+  const slider = profile.getByRole('slider', { name: 'Elevation chart' });
+  await slider.focus();
+  await page.keyboard.press('Home');
+  await expect(slider).toHaveAttribute('aria-valuetext', /elevation 100 m/);
+
+  await page.getByRole('button', { name: 'Start over' }).click();
+  await expect(page.getByRole('region', { name: 'Elevation profile' })).toHaveCount(0);
 });
