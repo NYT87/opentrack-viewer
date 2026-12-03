@@ -93,6 +93,34 @@ describe('KML layers page', () => {
     expect(screen.queryByRole('textbox', { name: 'Layer name' })).not.toBeInTheDocument();
   });
 
+  it('deletes one item of an opened layer, and puts the focus on the next, the previous, then the file (AV-1502)', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('multi-segment.kml', 'application/vnd.google-earth.kml+xml'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Items of Legs' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Items of Three-part route' }));
+    // A delete button for a line, an other shape and a point.
+    for (const name of ['Leg one', 'Leg two, both banks', 'Café']) expect(screen.getByRole('button', { name: `Delete ${name}` })).toHaveAttribute('title', 'Delete item');
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Leg one' }));
+    expect(screen.queryByRole('checkbox', { name: 'Tick Leg one' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete Leg two, both banks' })).toHaveFocus();
+    // The last of its layer: the layer goes too.
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Leg two, both banks' }));
+    expect(screen.getAllByRole('textbox', { name: 'Layer name' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Delete Café' })).toBeInTheDocument();
+    expect(screen.getAllByRole('textbox', { name: 'File name' }).find((x) => (x as HTMLInputElement).value.startsWith('multi-segment.kml'))).toHaveFocus();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Café' }));
+    expect(screen.getAllByRole('textbox', { name: 'File name' }).find((x) => (x as HTMLInputElement).value.startsWith('multi-segment.kml'))).toHaveFocus();
+  });
+
+  it('puts the focus on the previous item when the last of several is deleted (AV-1502)', async () => {
+    render(<App />);
+    const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>F</name>${['a', 'b'].map((n) => `<Placemark><name>${n}</name><Point><coordinates>1,2</coordinates></Point></Placemark>`).join('')}</Folder></Document></kml>`;
+    await userEvent.upload(screen.getByTestId('kml-input'), new File([kml], 'p.kml', { type: 'application/vnd.google-earth.kml+xml' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Items of F' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete b' }));
+    expect(screen.getByRole('button', { name: 'Delete a' })).toHaveFocus();
+  });
+
   it('ticks a layer with its items, and its items with it', async () => {
     render(<App />);
     await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml'));

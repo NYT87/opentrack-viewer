@@ -789,6 +789,17 @@ Reason: the page needs one entry out of a ZIP, which is a few dozen lines of the
 
 Tests: `src/kml/kmz.test.ts` (deflated and stored entries giving the KML and the same layers, the three-step choice, no KML, damaged archives of several kinds, the size caps including an understated size that must stop inflating, encrypted, a method, ZIP64, multi-disk), `src/app/KmlLayersPage.test.tsx` (two KMZs open as their files with one note, a bad KMZ is named), `e2e/kml-kmz.spec.ts` (a KMZ, a KML and a damaged KMZ dropped together; layers, notes, the saved name).
 
+### TD-117: An Item of an Opened Layer Is Deleted by `deleteFeatures` With Its Own Button, and the Focus Moves to a Neighbour
+
+Decision (`AV-1502`, GitHub issue #86): every item row of an opened layer on the KML layers page ends in a trash button (`Delete <item name>`, title "Delete item"), for every kind, which commits `deleteFeatures(project, [id])`, the operation *Tracks* already uses, and drops the id from the picks. There is no confirmation, as the page's other deletes. A layer whose last item goes is dropped by `deleteFeatures`, as before; the file row stays.
+
+- **Focus.** The page records the keys of the places the focus may go, best first (the next item's delete button, else the previous one's, else the layer's, else the file's name field), and an effect after the project changes focuses the first still on the page. Buttons are found by a `data-del` attribute, not by refs, since the rows come and go. A layer emptied by the delete is gone, so the file's name field is the one reached then: not the file's delete button, which has no confirmation, so a second Enter would delete the whole file.
+- **Names.** Items may share a name; the label is `Delete <name>` regardless, as the layer rows' is.
+
+Reason: the model already had the operation and the page the icon and the row layout, so the change is a button and the focus; a keyboard reader who deleted an item would otherwise be dropped to the top of the page.
+
+Tests: `src/kml/kmlLayers.test.ts` (one item gone, the rest and their order kept, the last item drops its layer), `src/app/KmlLayersPage.test.tsx` (the button for a line, an other shape and a point; the focus on the next, the previous and the file's name field), and `e2e/kml-delete-item.spec.ts` (a point and a line deleted, the saved KML without them).
+
 ### TD-097: The Map Video's MP4 Asks for the Encoder the Panel Checked, With No Hardware Preference
 
 Decision: the map video's export (`src/mapVideo/export/encodeWorker.ts`) creates its H.264 `VideoSampleSource` with `hardwareAcceleration: 'no-preference'`, as its VP9 one always did, instead of `'prefer-hardware'`. The panel decides whether MP4 is offered with `canEncodeVideo('avc', ...)`, which states no preference, so the export now asks the browser the same question and cannot refuse what the panel offered.

@@ -2104,7 +2104,7 @@ GitHub issue #86. A file or a layer can be deleted, and picked lines from *Track
 Acceptance criteria:
 - **A delete button on every item row** of an opened layer, for every kind (line, point, other), the trash icon the layer and file rows use, labelled `Delete <item name>` with the title "Delete item".
 - **One model operation.** It uses `deleteFeatures`: the item leaves the layer list, *Tracks*, the picks and the map. Deleting a layer's last item removes the layer, as `deleteFeatures` already does.
-- **Focus.** After a delete the focus moves to the next item's delete button, else the previous one's, else the layer's own delete button (else the file row's), so a keyboard reader is not dropped to the page's top.
+- **Focus.** After a delete the focus moves to the next item's delete button, else the previous one's, else the layer's own delete button, else the file's name field (not its delete button, which has no confirmation), so a keyboard reader is not dropped to the page's top.
 - No confirmation, as the page's other deletes.
 - Tests: the model (one item gone, the rest and their order kept, the last item removes the layer); the page (the button per kind, the focus); a browser test deleting a point and a line and saving the KML without them.
 
