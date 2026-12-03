@@ -34,6 +34,12 @@ const TOOLS = [
       'Open a GPX, FIT, TCX or KML file. See the route on a map, the distance, time and climbs, the laps and the charts, then download it as another format.',
   },
   {
+    to: ROUTES.trackSession,
+    label: 'Track session',
+    detail:
+      'Open a motorsport or track-day log with its laps first: lap and sector times, a large track map, and speed, throttle, brake, RPM, gear and G along any lap, or two laps side by side.',
+  },
+  {
     to: ROUTES.videoTelemetry,
     label: 'Video telemetry',
     detail:
