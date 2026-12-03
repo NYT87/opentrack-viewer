@@ -2040,3 +2040,23 @@ Acceptance criteria:
 - **Overlay.** A *Lap comparison* registry entry under *Motorsport*: the delta bar and the track map with a ghost marker where the best lap was at the same distance (the route inset's *Ghost of the best lap*), drawn by the shared renderer.
 - **Privacy.** Nothing leaves the device and nothing new is stored.
 - Tests: alignment of two synthetic laps by distance; the delta curve against a known time loss in one corner; markers moving together by distance and by time; the ghost marker's position in the renderer; two sessions with the same lines, and one refused; a browser test comparing two laps.
+
+### Epic E14: Track Session Page
+
+Milestone M13 (GitHub #82). A page for motorsport and track-day sessions, laid out around the laps, built on M11's logs, lap timing, overlay components and lap comparison.
+
+#### AV-1401: The Track Session Page: Its Own File, Laps First, a Large Track Map, Channel Charts Along the Lap, and Comparison
+
+Dependencies: AV-1302, AV-1303, AV-1305
+
+GitHub issue #79. The viewer shows a session as it shows a ride: summary first, laps in a box, charts against the whole activity. A track day wants the laps first and every channel against distance along one lap.
+
+Acceptance criteria:
+- **Route and its own file.** `/track-session` (*Track session*), with its own drop zone, progress and Stop, and its own open activity, independent of the viewer's: opening a file on one page never replaces the other's. Entry points: a home page card, the tools menu, and *Open as a track session* in the viewer for a motorsport activity or one with laps, which hands the viewer's activity over as a copy (the viewer keeps it).
+- **Session header.** The file's name, laps (timed / all), best lap, theoretical best (where sectors give one), top speed, the timing precision ("±0.05 s at 19 Hz"), the device where stated, and the sport.
+- **Track map.** Large; the timing lines, the selected lap highlighted, and *Colour by*: plain, speed (a legend with the range), or gap to the reference lap while comparing (a legend, ahead and behind in words as well as colour).
+- **Lap table.** The *Lap timing* box (TD-111) as the page's main element, with every behaviour it has in the viewer (file laps, lines, sectors, saved lines, the predictive readout, comparison, another session).
+- **Charts along the lap.** For the selected lap (default: the best), speed, throttle, brake, RPM, gear, lateral and longitudinal G (each where recorded, G also where derived with "(derived)"), against distance along the lap, with one cursor shared by the charts and the map (pointer and keyboard). While comparing, the reference lap is drawn on each chart in the comparison's colours, with the time delta chart.
+- **Shared code.** The viewer keeps its *Lap timing* and comparison; the page uses the same components, not copies. A file that has no timed route says why and what to do (draw a start/finish line, or that the file has no times or positions).
+- **Privacy.** Nothing leaves the device; nothing new is stored.
+- Tests: the route and the entry points; the hand-over as a copy (the viewer keeps its activity, the page's file replaced independently); the header figures on a known session; *Colour by*; one cursor across the charts and the map; a file with no timed route; a browser test opening a motorsport log fixture to the lap table, selecting a lap, and reading the charts.

@@ -734,3 +734,29 @@ describe('ActivityMap lap comparison (AV-1305, TD-113)', () => {
     expect(map.sources.get('activity-compare-marker')?.data).toMatchObject({ features: [] });
   });
 });
+
+describe('ActivityMap coloured route (AV-1401, TD-115)', () => {
+  beforeEach(() => resetMapLibreMock());
+
+  it('draws stretches in the colour each carries, above the route and below the lap, and never moves the camera', () => {
+    const segments: GeoJSON.FeatureCollection<GeoJSON.LineString, { color: string }> = {
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', properties: { color: '#2c7bb6' }, geometry: { type: 'LineString', coordinates: [[-0.3, 51.5], [-0.1, 51.7]] } }],
+    };
+    const { rerender } = renderMap();
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    const fits = map.fitBoundsCalls.length;
+    const order = map.layers.map((layer) => layer.id);
+    expect(order.indexOf('activity-colored-line')).toBeGreaterThan(order.indexOf('activity-route-line'));
+    expect(order.indexOf('activity-colored-line')).toBeLessThan(order.indexOf('activity-lap-line'));
+    expect(JSON.stringify(map.layers.find((layer) => layer.id === 'activity-colored-line')?.paint)).toContain('["get","color"]');
+    expect(map.sources.get('activity-colored')?.data).toMatchObject({ features: [] });
+
+    rerender(<ActivityMap route={route} marker={emptyMarker} basemapEnabled colorSegments={segments} />);
+    expect(map.sources.get('activity-colored')?.data).toBe(segments);
+    expect(map.fitBoundsCalls).toHaveLength(fits);
+    rerender(<ActivityMap route={route} marker={emptyMarker} basemapEnabled />);
+    expect(map.sources.get('activity-colored')?.data).toMatchObject({ features: [] });
+  });
+});

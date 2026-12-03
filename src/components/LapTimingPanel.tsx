@@ -73,6 +73,8 @@ function EndFields({ lineKey, gate, name }: { lineKey: LineKey; gate: Gate; name
 export interface LapTimingPanelProps {
   timing: LapTiming;
   comparison: LapComparisonView;
+  /** AV-1401. The page draws the comparison's charts itself (the Track session's *Charts along the lap*). */
+  chartsElsewhere?: boolean;
 }
 
 const OTHER_ACCEPT = [...SUPPORTED_FORMATS, ...LOG_TEXT_EXTENSIONS].map((extension) => `.${extension}`).join(',');
@@ -86,7 +88,7 @@ const parseRef = (key: string) => {
  * AV-1303 (TD-111). Lap timing: the lines the reader draws on the map, and the laps they make. The
  * logger's own laps are the default for a motorsport log that states them.
  */
-export function LapTimingPanel({ timing, comparison }: LapTimingPanelProps) {
+export function LapTimingPanel({ timing, comparison, chartsElsewhere = false }: LapTimingPanelProps) {
   const store = useLapTimingStore();
   const { mode, start, finish, sectors, drawing, mapCenter } = store;
   const comparing = useLapTimingStore((state) => state.comparison);
@@ -481,7 +483,7 @@ export function LapTimingPanel({ timing, comparison }: LapTimingPanelProps) {
               </p>
             </div>
           )}
-          {comparison.active && <LapComparisonCharts comparison={comparison.active} units={unitSystem} />}
+          {comparison.active && !chartsElsewhere && <LapComparisonCharts comparison={comparison.active} units={unitSystem} />}
         </section>
       )}
 

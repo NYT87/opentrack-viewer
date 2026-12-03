@@ -8,6 +8,7 @@ import { ErrorPanel, WarningList } from '../components/ErrorPanel';
 import { ExportPanel } from '../components/ExportPanel';
 import { CustomTrackLink } from '../components/CustomTrackLink';
 import { MapVideoLink } from '../components/MapVideoLink';
+import { TrackSessionLink, isTrackSession } from '../components/TrackSessionLink';
 import { RouteOverlayLink } from '../components/RouteOverlayLink';
 import { FileDropZone, describeFormats } from '../components/FileDropZone';
 import { LOG_TEXT_EXTENSIONS, SUPPORTED_FORMATS } from '../parsers/detectFormat';
@@ -404,6 +405,12 @@ export function ViewerPage() {
               <p className="summary__note" data-testid="no-route-note">
                 This file has no GPS coordinates, so there is no route to draw on a map. Its other
                 figures are below.
+              </p>
+            )}
+            {/* AV-1401 (TD-115). A session with laps has a page laid out around them, with a file of its own. */}
+            {isTrackSession(readyActivity) && (
+              <p className="summary__note">
+                <TrackSessionLink activity={readyActivity} />
               </p>
             )}
             <DeviceInfoPanel device={readyActivity.metadata.device} />

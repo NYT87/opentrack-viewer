@@ -56,94 +56,106 @@ interface ActivityState extends ActivitySnapshot {
   stopLoad: () => void;
 }
 
-// Invalidated by every new intent, including closing and explicit handoffs.
-let loadGeneration = 0;
-/** AV-1302. Stops the read in progress, if it is one that can be stopped. */
-let loadAbort: AbortController | undefined;
+/**
+ * AV-1401 (TD-115). A store of one open activity, made by a function so the viewer and the Track session page
+ * each have their own: opening a file on one never replaces the other's. The load bookkeeping below is each
+ * store's own for the same reason.
+ */
+export function createActivityStore() {
+  // Invalidated by every new intent, including closing and explicit handoffs.
+  let loadGeneration = 0;
+  /** AV-1302. Stops the read in progress, if it is one that can be stopped. */
+  let loadAbort: AbortController | undefined;
 
-export const useActivityStore = create<ActivityState>((set) => ({
-  status: 'empty',
+  return create<ActivityState>((set) => ({
+    status: 'empty',
 
-  async loadFile(file: File) {
-    const generation = ++loadGeneration;
-    // Loading a new file resets every derived interaction (AV-601).
-    useInteractionStore.getState().reset();
-    loadAbort?.abort();
-    const abort = (loadAbort = new AbortController());
-    set({ status: 'readingFile', error: undefined, activity: undefined, fileName: file.name, readProgress: undefined });
-
-    try {
-      const { activity } = await parseActivityFile(file, {
-        signal: abort.signal,
-        onProgress: (fraction) => {
-          if (generation === loadGeneration) set({ readProgress: fraction });
-        },
-        // Reading bytes and parsing them are separate waits; a large file
-        // spends most of its time in the second.
-        onPhase: (phase) => {
-          if (generation === loadGeneration) {
-            set({ status: phase === 'reading' ? 'readingFile' : 'processingFile' });
-          }
-        },
-      });
-      if (generation !== loadGeneration) return;
-      set({ status: 'ready', activity, error: undefined, readProgress: undefined });
-    } catch (error) {
-      if (generation !== loadGeneration) return;
-      // Stopping a read is the reader's choice, not a failure: the viewer is as it was before the file.
-      if (error instanceof ActivityError && error.code === 'extraction_cancelled') {
-        set({ status: 'empty', activity: undefined, error: undefined, fileName: undefined, readProgress: undefined });
-        return;
-      }
-      set({
-        readProgress: undefined,
-        status: 'error',
-        activity: undefined,
-        error: toActivityError(error, 'unsupported_format'),
-      });
-    }
-  },
-
-  async replaceFile(file: File) {
-    const generation = ++loadGeneration;
-    loadAbort?.abort();
-    const abort = (loadAbort = new AbortController());
-    try {
-      const { activity } = await parseActivityFile(file, { signal: abort.signal });
-      if (generation !== loadGeneration) return undefined;
+    async loadFile(file: File) {
+      const generation = ++loadGeneration;
+      // Loading a new file resets every derived interaction (AV-601).
       useInteractionStore.getState().reset();
-      set({ status: 'ready', activity, error: undefined, fileName: file.name });
-      return undefined;
-    } catch (error) {
-      if (generation !== loadGeneration) return undefined;
-      return toActivityError(error, 'unsupported_format');
-    }
-  },
+      loadAbort?.abort();
+      const abort = (loadAbort = new AbortController());
+      set({ status: 'readingFile', error: undefined, activity: undefined, fileName: file.name, readProgress: undefined });
 
-  setActivity(activity: Activity) {
-    loadAbort?.abort();
-    loadGeneration += 1;
-    useInteractionStore.getState().reset();
-    set({ status: 'ready', activity, error: undefined, fileName: activity.source.fileName });
-  },
+      try {
+        const { activity } = await parseActivityFile(file, {
+          signal: abort.signal,
+          onProgress: (fraction) => {
+            if (generation === loadGeneration) set({ readProgress: fraction });
+          },
+          // Reading bytes and parsing them are separate waits; a large file
+          // spends most of its time in the second.
+          onPhase: (phase) => {
+            if (generation === loadGeneration) {
+              set({ status: phase === 'reading' ? 'readingFile' : 'processingFile' });
+            }
+          },
+        });
+        if (generation !== loadGeneration) return;
+        set({ status: 'ready', activity, error: undefined, readProgress: undefined });
+      } catch (error) {
+        if (generation !== loadGeneration) return;
+        // Stopping a read is the reader's choice, not a failure: the viewer is as it was before the file.
+        if (error instanceof ActivityError && error.code === 'extraction_cancelled') {
+          set({ status: 'empty', activity: undefined, error: undefined, fileName: undefined, readProgress: undefined });
+          return;
+        }
+        set({
+          readProgress: undefined,
+          status: 'error',
+          activity: undefined,
+          error: toActivityError(error, 'unsupported_format'),
+        });
+      }
+    },
 
-  setSport(sport: ActivitySport) {
-    set((state) =>
-      state.activity ? { activity: { ...state.activity, metadata: { ...state.activity.metadata, sport } } } : state,
-    );
-  },
+    async replaceFile(file: File) {
+      const generation = ++loadGeneration;
+      loadAbort?.abort();
+      const abort = (loadAbort = new AbortController());
+      try {
+        const { activity } = await parseActivityFile(file, { signal: abort.signal });
+        if (generation !== loadGeneration) return undefined;
+        useInteractionStore.getState().reset();
+        set({ status: 'ready', activity, error: undefined, fileName: file.name });
+        return undefined;
+      } catch (error) {
+        if (generation !== loadGeneration) return undefined;
+        return toActivityError(error, 'unsupported_format');
+      }
+    },
 
-  stopLoad() {
-    loadAbort?.abort();
-  },
+    setActivity(activity: Activity) {
+      loadAbort?.abort();
+      loadGeneration += 1;
+      useInteractionStore.getState().reset();
+      set({ status: 'ready', activity, error: undefined, fileName: activity.source.fileName });
+    },
 
-  clear() {
-    loadAbort?.abort();
-    loadGeneration += 1;
-    useInteractionStore.getState().reset();
-    set({ status: 'empty', activity: undefined, error: undefined, fileName: undefined });
-  },
-}));
+    setSport(sport: ActivitySport) {
+      set((state) =>
+        state.activity ? { activity: { ...state.activity, metadata: { ...state.activity.metadata, sport } } } : state,
+      );
+    },
+
+    stopLoad() {
+      loadAbort?.abort();
+    },
+
+    clear() {
+      loadAbort?.abort();
+      loadGeneration += 1;
+      useInteractionStore.getState().reset();
+      set({ status: 'empty', activity: undefined, error: undefined, fileName: undefined });
+    },
+  }));
+}
+
+export type ActivityStore = ReturnType<typeof createActivityStore>;
+
+/** The viewer's open activity. */
+export const useActivityStore = createActivityStore();
 
 /**
  * Narrows the store's fields into the discriminated state the UI renders from.

@@ -34,6 +34,11 @@ export const ROUTES = {
   mapVideo: '/map-video',
   /** AV-1035. The editor guides: an index here and `/guides/<slug>` for each (TD-107). */
   guides: '/guides',
+  /**
+   * AV-1401 (TD-115). A motorsport or track-day session, laid out around its laps, with an open file of its own:
+   * the viewer's is never replaced by opening one here.
+   */
+  trackSession: '/track-session',
   /** KML files are regrouped, split and joined on a page of their own, and saved as KML. */
   kmlLayers: '/kml-layers',
 } as const;
@@ -44,6 +49,7 @@ export const ROUTES = {
  */
 export const TOOLS_ITEMS = [
   { to: ROUTES.viewer, label: 'File viewer' },
+  { to: ROUTES.trackSession, label: 'Track session' },
   { to: ROUTES.videoTelemetry, label: 'Video telemetry' },
   { to: ROUTES.overlays, label: 'Overlays' },
   { to: ROUTES.routeBuilder, label: 'Route Builder' },

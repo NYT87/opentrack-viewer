@@ -6,6 +6,7 @@ import {
   alignLaps,
   lapPoints,
   markersAt,
+  metersAtTime,
   positionAt,
   positionAtTime,
   secondsAt,
@@ -63,11 +64,24 @@ describe('aligning two laps by distance (AV-1305, TD-113)', () => {
     const recorded = lapOf({ speed: 20, channels: (i) => ({ speedMetersPerSecond: 20, throttlePercent: 50, brakeBar: i < 100 ? 10 : 0 }) });
     const plain = lapOf({ speed: 20 });
     const both = alignLaps(recorded, plain);
-    expect(both.has).toEqual({ speed: true, throttle: true, brake: true });
+    expect(both.has).toEqual({ speed: true, throttle: true, brake: true, rpm: false, gear: false, lateralG: false, longitudinalG: false });
     expect(both.rows[10]!.reference).toEqual({ speed: 20, throttle: 50, brake: 10 });
     expect(both.rows[10]!.compared).toEqual({});
     expect(both.brakeUnit).toBe('bar');
-    expect(alignLaps(plain, plain).has).toEqual({ speed: false, throttle: false, brake: false });
+    expect(Object.values(alignLaps(plain, plain).has).some(Boolean)).toBe(false);
+  });
+
+  it('reads RPM, gear and G by distance, a gear as the nearer whole one, and says which G is derived (AV-1401)', () => {
+    const recorded = lapOf({ speed: 20, channels: (i) => ({ engineRpm: 4000 + i, gear: i < 100 ? 2 : 3, lateralG: 0.5, longitudinalG: -0.25 }) });
+    const plain = lapOf({ speed: 20 });
+    const aligned = alignLaps(recorded, plain, { derived: { lateralG: true } });
+    expect(aligned.has).toMatchObject({ rpm: true, gear: true, lateralG: true, longitudinalG: true });
+    expect(aligned.derived).toEqual({ lateralG: true, longitudinalG: false });
+    expect(aligned.rows[10]!.reference).toMatchObject({ lateralG: 0.5, longitudinalG: -0.25, gear: 2 });
+    expect(aligned.rows[10]!.reference.rpm).toBeGreaterThan(4000);
+    expect(Number.isInteger(aligned.rows[30]!.reference.gear)).toBe(true);
+    expect(aligned.rows[10]!.compared).toEqual({});
+    expect(alignLaps(plain, plain).derived).toEqual({ lateralG: false, longitudinalG: false });
   });
 
   it('reads the brake switch as 0 or 100, and uses it for both laps when one has only a switch', () => {
@@ -88,6 +102,17 @@ describe('aligning two laps by distance (AV-1305, TD-113)', () => {
     expect(rows.at(-1)!.meters).toBe(20_000);
     expect(rows[1]!.meters).toBeGreaterThan(1);
     expect(alignLaps(long, long, { stepMeters: 10_000 }).rows.map((row) => row.meters)).toEqual(expect.arrayContaining([0, 20_000]));
+  });
+});
+
+describe('how far along a lap a moment is (AV-1401)', () => {
+  it('reads the distance at a time inside the lap and nothing outside it', () => {
+    const lap = lapOf({ speed: 20 });
+    expect(metersAtTime(lap, lap.startMs)).toBeCloseTo(0, 6);
+    expect(metersAtTime(lap, lap.startMs + 5000)).toBeCloseTo(100, 0);
+    expect(metersAtTime(lap, lap.startMs - 1)).toBeUndefined();
+    expect(metersAtTime(lap, lap.startMs + lap.trace.seconds.at(-1)! * 1000 + 1)).toBeUndefined();
+    expect(metersAtTime(lap, NaN)).toBeUndefined();
   });
 });
 

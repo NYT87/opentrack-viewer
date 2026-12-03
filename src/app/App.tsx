@@ -6,6 +6,7 @@ import { KmlLayersPage } from './KmlLayersPage';
 import { MapVideoPage } from './MapVideoPage';
 import { OverlayPage } from './OverlayPage';
 import { RouteBuilderPage } from './RouteBuilderPage';
+import { TrackSessionPage } from './TrackSessionPage';
 import { TermsPage } from './TermsPage';
 import { PrivacyPage } from './PrivacyPage';
 import { VideoTelemetryPage } from './VideoTelemetryPage';
@@ -24,6 +25,7 @@ export function App() {
         <Route element={<AppShell />}>
           <Route path={ROUTES.home} element={<HomePage />} />
           <Route path={ROUTES.viewer} element={<ViewerPage />} />
+          <Route path={ROUTES.trackSession} element={<TrackSessionPage />} />
           <Route path={ROUTES.terms} element={<TermsPage />} />
           <Route path={ROUTES.privacy} element={<PrivacyPage />} />
           <Route path={ROUTES.videoTelemetry} element={<VideoTelemetryPage />} />
