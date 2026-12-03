@@ -87,7 +87,7 @@ import {
 } from '../overlay/template';
 import { SMOOTHING_LIMITS, buildOverlayTimeline, canSmooth, type OverlayTimeline, type VideoTimeWarp } from '../overlay/timeline';
 import type { VideoTrim } from '../overlay/trim';
-import type { OverlayMedia, OverlayVideo } from '../state/overlayStore';
+import { useOverlayStore, type OverlayMedia, type OverlayVideo } from '../state/overlayStore';
 import { GITHUB_URL } from './SiteFooter';
 import { BurnedInExportPanel } from './BurnedInExportPanel';
 import { EditorDataPanel } from './EditorDataPanel';
@@ -240,7 +240,15 @@ export function CustomCanvas({
   const [fontFamily, setFontFamily] = useState<string | undefined>(initialDraft.fontFamily);
   const layoutFont = host ? undefined : fontFamily;
   const [notice, setNotice] = useState<{ kind: 'status' | 'alert'; message: string; warnings?: string[] }>();
-  const [preset, setPreset] = useState<StartLayoutId>('compact-hud');
+  // AV-1403 (TD-121). A hand-over's starting layout, taken once below. Not for a host: it has its own layout.
+  const pendingLayout = useOverlayStore((store) => (host ? undefined : store.pendingStartLayout));
+  const [preset, setPreset] = useState<StartLayoutId>(pendingLayout ?? 'compact-hud');
+  // *Start from* shows a layout asked for while the canvas is open (adjusted in render, not in an effect).
+  const [seenLayout, setSeenLayout] = useState(pendingLayout);
+  if (pendingLayout !== seenLayout) {
+    setSeenLayout(pendingLayout);
+    if (pendingLayout) setPreset(pendingLayout);
+  }
   const loadInput = useRef<HTMLInputElement>(null);
   // AV-1029. The preview's moment, for the editor's *Set to the playhead* buttons; a ref, so a playing preview does not redraw the editor.
   const playhead = useRef(0);
@@ -369,6 +377,15 @@ export function CustomCanvas({
   useLayoutEffect(() => {
     live.current = { components, template, frame, change };
   });
+  // AV-1403 (TD-121). The layout a hand-over asked for: applied once, and only to an empty canvas; either way
+  // *Start from* shows it. A held video's length is waited for, so the figures are laid out against it.
+  useEffect(() => {
+    if (!pendingLayout || (video && durationSeconds <= 0)) return;
+    // A second run of this effect in the same render pass (Strict Mode) finds it already taken.
+    if (useOverlayStore.getState().pendingStartLayout !== pendingLayout) return;
+    useOverlayStore.getState().setPendingStartLayout(undefined);
+    if (components.length === 0) live.current.change(componentsFromStart(pendingLayout, timeline, frame, units), undefined);
+  }, [pendingLayout, video, durationSeconds, components, timeline, frame, units]);
   const takeImage = async (file: File, replacing?: string) => {
     const read = await readImageFile(file);
     if (!read.ok) return read;

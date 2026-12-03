@@ -25,6 +25,7 @@ const { useActivityStore } = await import('../state/activityStore');
 const { useTrackSessionStore } = await import('../state/trackSessionStore');
 const { useLapTimingStore } = await import('../state/lapTimingStore');
 const { useInteractionStore } = await import('../state/interactionStore');
+const { useOverlayStore } = await import('../state/overlayStore');
 const { makeActivity } = await import('../test/helpers/activity');
 const { NORTH_LINE, T0, activityFromSamples, circuitSamples, motorsportRun } = await import('../test/helpers/lapRoute');
 
@@ -478,5 +479,19 @@ describe('the sector grid (AV-1402)', () => {
     // The best of each sector is said in words, the others carry a signed gap.
     expect(within(table).getAllByText('best').length).toBeGreaterThan(0);
     expect(table).toHaveTextContent(/\+\d\.\d{2}/);
+  });
+  it('offers the session to an overlay, a map video and an export, the lap named as the charts name it, and stays open (AV-1403)', async () => {
+    await openRun();
+    const links = screen.getByRole('region', { name: 'Use this session' });
+    expect(within(links).getByRole('checkbox', { name: 'Only Lap 2 (best)' })).toBeInTheDocument();
+    expect(within(links).getByRole('radio', { name: 'Lap 2 (best)' })).toBeChecked();
+
+    await userEvent.click(within(screen.getByRole('region', { name: 'Lap timing' })).getByRole('button', { name: 'Highlight lap 1' }));
+    expect(within(links).getByRole('checkbox', { name: 'Only Lap 1' })).toBeInTheDocument();
+
+    const held = useTrackSessionStore.getState().activity;
+    await userEvent.click(within(links).getByRole('button', { name: 'Make an overlay' }));
+    expect(useOverlayStore.getState().source.activity).toBe(held);
+    expect(useTrackSessionStore.getState().activity).toBe(held);
   });
 });

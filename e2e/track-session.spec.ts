@@ -68,7 +68,7 @@ test('opens a log to the lap table, picks a lap, and reads the channels along it
   await expect(timing.getByRole('table')).toContainText('Lap 3');
 
   // The header: laps timed of all, the best lap and the precision.
-  const header = page.getByRole('region', { name: 'Session' });
+  const header = page.getByRole('region', { name: 'Session', exact: true });
   await expect(header).toContainText('3 timed of 5');
   await expect(header).toContainText('Best lap');
   await expect(header).toContainText('±0.05 s at 10 Hz');
@@ -101,12 +101,12 @@ test('hands the viewer\'s activity over as a copy: the viewer keeps its own, and
   await openLog(page, 'viewer-file.csv', logCsv([20, 24, 22]));
   await page.getByRole('button', { name: 'Open as a track session' }).click();
   await expect(page).toHaveURL(/#\/track-session$/);
-  await expect(page.getByRole('region', { name: 'Session' })).toContainText('viewer-file.csv');
+  await expect(page.getByRole('region', { name: 'Session', exact: true })).toContainText('viewer-file.csv');
 
   // Opening another file on the page does not replace the viewer's.
   await page.getByRole('button', { name: 'Close session' }).click();
   await openLog(page, 'track-file.csv', logCsv([21, 23]));
-  await expect(page.getByRole('region', { name: 'Session' })).toContainText('track-file.csv');
+  await expect(page.getByRole('region', { name: 'Session', exact: true })).toContainText('track-file.csv');
   await page.getByRole('banner').getByRole('button', { name: /Tools/ }).click();
   await page.getByRole('menuitem', { name: 'File viewer' }).click();
   await expect(page).toHaveURL(/#\/viewer$/);
@@ -166,4 +166,48 @@ test('selects a corner: the map and the charts zoom to its stretch, and Whole la
   await expect(speed).toHaveAttribute('aria-valuemin', '0');
   await expect(speed).toHaveAttribute('aria-valuemax', String(lapLength));
   await expect.poll(metersPerPixel).toBeGreaterThan(whole * 0.8);
+});
+
+test('hands the session to an overlay, a map video and an export, and keeps its own open (AV-1403)', async ({ page }) => {
+  await page.getByRole('banner').getByRole('button', { name: /Tools/ }).click();
+  await page.getByRole('menuitem', { name: 'Track session' }).click();
+  await expect(page).toHaveURL(/#\/track-session$/);
+  await expect(page.getByRole('heading', { name: 'Track session', level: 2 })).toBeVisible();
+  await openLog(page, 'three-laps.csv', logCsv([20, 24, 22]));
+  await page.getByRole('region', { name: 'Lap timing' }).getByRole('button', { name: 'Use', exact: true }).click();
+  const links = page.getByRole('region', { name: 'Use this session' });
+  await expect(links.getByRole('checkbox', { name: 'Only Lap 2 (best)' })).toBeVisible();
+  const backToPage = async () => {
+    await page.getByRole('banner').getByRole('button', { name: /Tools/ }).click();
+    await page.getByRole('menuitem', { name: 'Track session' }).click();
+    await expect(page.getByRole('region', { name: 'Session', exact: true })).toContainText('three-laps.csv');
+    // Leaving the page lets its drawn lines go (the Lap timing box's own rule); the saved set is offered again.
+    await page.getByRole('region', { name: 'Lap timing' }).getByRole('button', { name: 'Use', exact: true }).click();
+  };
+
+  // The best lap alone, as a GPX: only its points.
+  await links.getByRole('radio', { name: 'Lap 2 (best)' }).check();
+  await links.getByLabel('Format').selectOption('gpx');
+  const download = page.waitForEvent('download');
+  await links.getByRole('button', { name: /^(Convert|Rewrite)/ }).click();
+  const text = await (await import('node:fs/promises')).readFile((await (await download).path())!, 'utf8');
+  const points = text.match(/<trkpt/g)?.length ?? 0;
+  expect(points).toBeGreaterThan(50);
+  expect(points).toBeLessThan(logCsv([20, 24, 22]).toString().split('\n').length - 1);
+
+  // The overlay: the canvas, in the Motorsport layout.
+  await links.getByRole('button', { name: 'Make an overlay' }).click();
+  await expect(page).toHaveURL(/#\/overlays$/);
+  const canvas = page.getByRole('region', { name: 'Custom canvas' });
+  await expect(canvas.getByRole('list', { name: 'Elements on the canvas' })).toBeVisible();
+  await expect(canvas.getByLabel('Start from')).toHaveValue('motorsport');
+  // The laps it times by are the page's, handed over with the session.
+  await expect(page.getByText('Laps from your lines in the viewer')).toBeVisible();
+
+  // The map video: the lap alone.
+  await backToPage();
+  await links.getByRole('checkbox', { name: 'Only Lap 2 (best)' }).check();
+  await links.getByRole('button', { name: 'Make a map video' }).click();
+  await expect(page).toHaveURL(/#\/map-video$/);
+  await expect(page.getByText('From Track session')).toBeVisible();
 });

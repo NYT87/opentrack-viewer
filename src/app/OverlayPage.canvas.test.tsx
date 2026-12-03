@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -41,6 +42,7 @@ vi.mock('../components/BurnedInExportPanel', async () => {
 const { App } = await import('./App');
 const { useOverlayStore } = await import('../state/overlayStore');
 const { makeActivity } = await import('../test/helpers/activity');
+const { motorsportRun } = await import('../test/helpers/lapRoute');
 
 const T0 = Date.parse('2026-09-24T08:00:00Z');
 const ride = () =>
@@ -77,6 +79,65 @@ async function addSpeed(canvas: HTMLElement) {
   await userEvent.selectOptions(within(canvas).getByLabelText('Add'), within(canvas).getByRole('option', { name: 'Speed' }));
   await userEvent.click(within(canvas).getByRole('button', { name: 'Add to the canvas' }));
 }
+
+describe('a starting layout asked for by a hand-over (AV-1403)', () => {
+  const handOver = () => {
+    const store = useOverlayStore.getState();
+    store.setActivity(motorsportRun(), 'hand');
+    store.setCanvasMode(true);
+    store.setPendingStartLayout('motorsport');
+  };
+
+  it('opens on the canvas with the Motorsport layout, applied once, and shows it in Start from', async () => {
+    handOver();
+    render(<App />);
+    const canvas = await screen.findByRole('region', { name: 'Custom canvas' });
+    expect(within(canvas).getByRole('list', { name: 'Elements on the canvas' }).children.length).toBeGreaterThan(0);
+    expect(within(canvas).getByLabelText('Start from')).toHaveValue('motorsport');
+    expect(useOverlayStore.getState().pendingStartLayout).toBeUndefined();
+    // One change, so one Undo empties it again.
+    await userEvent.click(within(canvas).getByRole('button', { name: 'Undo' }));
+    expect(within(canvas).queryByRole('list', { name: 'Elements on the canvas' })).not.toBeInTheDocument();
+  });
+
+  it('lays the layout out once a held video\'s length is known, and keeps the video', async () => {
+    const video = { file: new File([new Uint8Array(8)], 'clip.mp4', { type: 'video/mp4' }), timing: { durationSeconds: 30, frameIntervalSeconds: 1 / 30, start: new Date(T0) } };
+    useOverlayStore.getState().setVideo(video);
+    handOver();
+    render(<App />);
+    const canvas = await screen.findByRole('region', { name: 'Custom canvas' });
+    expect(within(canvas).getByRole('list', { name: 'Elements on the canvas' }).children.length).toBeGreaterThan(0);
+    expect(useOverlayStore.getState().source.video).toBe(video);
+  });
+
+  it('waits for a held video\'s length, also under Strict Mode, then lays the layout out', async () => {
+    useOverlayStore.getState().setVideo({ file: new File([new Uint8Array(8)], 'clip.mp4', { type: 'video/mp4' }) });
+    handOver();
+    render(<StrictMode><App /></StrictMode>);
+    const canvas = await screen.findByRole('region', { name: 'Custom canvas' });
+    expect(within(canvas).queryByRole('list', { name: 'Elements on the canvas' })).not.toBeInTheDocument();
+    expect(useOverlayStore.getState().pendingStartLayout).toBe('motorsport');
+    act(() => useOverlayStore.getState().setMedia({ width: 1920, height: 1080, durationSeconds: 30 }));
+    expect(within(canvas).getByRole('list', { name: 'Elements on the canvas' }).children.length).toBeGreaterThan(0);
+  });
+
+  it('leaves a canvas the reader has built as it is, with Motorsport waiting in Start from', async () => {
+    useOverlayStore.getState().setActivity(motorsportRun(), 'hand');
+    useOverlayStore.getState().setCanvasMode(true);
+    render(<App />);
+    let canvas = await screen.findByRole('region', { name: 'Custom canvas' });
+    await addSpeed(canvas);
+    act(() => {
+      useOverlayStore.getState().setCanvasMode(true);
+      useOverlayStore.getState().setPendingStartLayout('motorsport');
+    });
+    canvas = screen.getByRole('region', { name: 'Custom canvas' });
+    expect(within(canvas).getByLabelText('Start from')).toHaveValue('motorsport');
+    expect(within(canvas).getByRole('list', { name: 'Elements on the canvas' })).toHaveTextContent('Speed');
+    expect(within(canvas).getByRole('list', { name: 'Elements on the canvas' }).children).toHaveLength(1);
+    expect(useOverlayStore.getState().pendingStartLayout).toBeUndefined();
+  });
+});
 
 describe('the custom canvas on the page (AV-1011)', () => {
   it('keeps its layout, size and undo through Sync and the other mode', async () => {

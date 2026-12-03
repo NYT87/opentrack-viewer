@@ -9,10 +9,10 @@ const KEYFRAME_UNDO_DEPTH = 50;
 
 /**
  * Where the map video's activity came from: a file chosen on the page, or a
- * handoff from the viewer, Route Builder or the video telemetry page. Said
+ * handoff from the viewer, Route Builder, the video telemetry page or the Track session page. Said
  * beside the activity, so the reader knows why it is there.
  */
-export type MapVideoActivityOrigin = 'hand' | 'viewer' | 'routeBuilder' | 'videoTelemetry';
+export type MapVideoActivityOrigin = 'hand' | 'viewer' | 'routeBuilder' | 'videoTelemetry' | 'trackSession';
 
 /**
  * What the map is drawn on: an online basemap, whose tile server learns which

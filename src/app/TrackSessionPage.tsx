@@ -4,6 +4,7 @@ import { FileDropZone } from '../components/FileDropZone';
 import { CornerTable } from '../components/CornerTable';
 import { GgDiagram } from '../components/GgDiagram';
 import { ComparisonLegend, LapComparisonCharts } from '../components/LapComparisonCharts';
+import { TrackSessionLinks } from '../components/TrackSessionLinks';
 import { LapTimingPanel } from '../components/LapTimingPanel';
 import { MapPlaceholder } from '../components/MapPlaceholder';
 import { SectorGrid } from '../components/SectorGrid';
@@ -23,6 +24,7 @@ import { lapPointRange } from '../domain/range';
 import { metersAtTime, secondsAt, type ComparisonLap } from '../domain/laps/compare';
 import { CORNER_MIN_DROP_MPS, findCorners, hasSpeed } from '../domain/laps/corners';
 import { ggPoints } from '../domain/laps/gg';
+import { lapName } from '../domain/laps/timing';
 import { sectorGrid } from '../domain/laps/sectorGrid';
 import { deriveGForces, deriveSpeed } from '../domain/series';
 import { selectViewerState } from '../state/activityStore';
@@ -160,16 +162,23 @@ export function TrackSessionPage() {
     useLapTimingStore.getState().setCursorMeters(found === undefined || found > cursorLength ? undefined : found);
   }, [pointTime, cursorLaps, cursorLength]);
 
-  // The selected lap is the one picked in the lap table, else the best, and the map picks it out.
-  const lapRoute = useMemo(() => {
+  // The selected lap is the one picked in the lap table, else the best, and the map picks it out. AV-1403: the links
+  // out take the same lap, by its range and its name ("Lap 2 (best)").
+  const selectedLap = useMemo(() => {
     if (!activity) return undefined;
     const best = timing.result.bestLap === undefined ? undefined : timing.selectionIndexes[timing.result.bestLap];
     const index = selectedLapIndex ?? best;
     const lap = [...(activity.laps ?? []), ...timing.highlightLaps].find((entry) => entry.index === index);
     const range = lap ? lapPointRange(activity, lap) : undefined;
-    const slice = range ? sliceActivity(activity, range) : undefined;
-    return slice?.ok ? activityToRouteGeoJSON(slice.activity) : undefined;
+    const position = index === undefined ? -1 : timing.selectionIndexes.indexOf(index);
+    const timed = position >= 0 ? timing.result.laps[position] : undefined;
+    const name = timed ? `${lapName(timed)}${position === timing.result.bestLap ? ' (best)' : ''}` : undefined;
+    return { range, name };
   }, [activity, selectedLapIndex, timing.result, timing.selectionIndexes, timing.highlightLaps]);
+  const lapRoute = useMemo(() => {
+    const slice = activity && selectedLap?.range ? sliceActivity(activity, selectedLap.range) : undefined;
+    return slice?.ok ? activityToRouteGeoJSON(slice.activity) : undefined;
+  }, [activity, selectedLap]);
 
   // AV-1402. The map zooms to the picked corner's stretch of the reference lap, when that lap is this file's.
   const cornerLap = comparison.active ? (referenceSession === 'this' ? referenceLap : undefined) : profileLap;
@@ -444,6 +453,8 @@ export function TrackSessionPage() {
             )}
           </div>
         )}
+
+        <TrackSessionLinks activity={open} lapRange={selectedLap?.range} lapName={selectedLap?.name} />
       </div>
     </main>
   );

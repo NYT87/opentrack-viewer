@@ -46,6 +46,7 @@ const ORIGIN_LABEL: Record<MapVideoActivityOrigin, string | undefined> = {
   viewer: 'From the file viewer',
   routeBuilder: 'From Route Builder',
   videoTelemetry: 'From the video telemetry page',
+  trackSession: 'From Track session',
 };
 
 /**
