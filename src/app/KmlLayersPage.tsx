@@ -110,6 +110,18 @@ export function KmlLayersPage() {
     latest.current = project;
   }, [project]);
 
+  // AV-1502 (TD-117): where the focus goes after an item is deleted, best first; the first one still on the page
+  // wins. Never the file's delete button: a second Enter there would take the whole file.
+  const focusAfter = useRef<string[]>([]);
+  useEffect(() => {
+    const keys = focusAfter.current;
+    focusAfter.current = [];
+    for (const key of keys) {
+      const el = Array.from(document.querySelectorAll<HTMLElement>('[data-del]')).find((x) => x.dataset.del === key);
+      if (el) return el.focus();
+    }
+  }, [project]);
+
   const lines = allLines(project);
   const liveSel = selLines.filter((id) => lines.some((x) => x.feature.id === id));
 
@@ -155,6 +167,13 @@ export function KmlLayersPage() {
     setNotes(refused);
     setLinks((l) => [...l, ...found]);
     fitTo(added);
+  };
+
+  const deleteItem = (source: string, l: KmlLayer, i: number) => {
+    const near = l.features[i + 1] ?? l.features[i - 1];
+    focusAfter.current = [near && `item-${near.id}`, `layer-${l.id}`, `file-${source}`].filter(Boolean) as string[];
+    setSelLines((s) => s.filter((x) => x !== l.features[i]!.id));
+    commit(deleteFeatures(project, [l.features[i]!.id]));
   };
 
   const toggleLine = (id: number) => setSelLines((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -296,7 +315,7 @@ export function KmlLayersPage() {
               {project.sources.map((source) => (
                 <div key={source}>
                   <div className="kml-row kml-file">
-                    <input key={source} className="input kml-row__name" aria-label="File name" defaultValue={source}
+                    <input key={source} className="input kml-row__name" aria-label="File name" defaultValue={source} data-del={`file-${source}`}
                       onKeyDown={blurOnEnter}
                       onBlur={(e) => {
                         const next = renameSource(project, source, e.target.value);
@@ -337,14 +356,14 @@ export function KmlLayersPage() {
                               if (!name) e.target.value = l.name;
                               else if (name !== l.name) commit({ ...project, layers: project.layers.map((x) => (x.id === l.id ? { ...x, name } : x)) });
                             }} />
-                          <button type="button" className="icon-button kml-row__end" aria-label={`Delete ${l.name}`} title="Delete layer"
+                          <button type="button" className="icon-button kml-row__end" aria-label={`Delete ${l.name}`} title="Delete layer" data-del={`layer-${l.id}`}
                             onClick={() => commit(deleteLayers(project, [l.id]))}>
                             <Icon d={TRASH} />
                           </button>
                         </div>
                         {l.open && (
                           <ul className="kml-list kml-list--items">
-                            {l.features.map((f) => (
+                            {l.features.map((f, i) => (
                               <li key={f.id} className="kml-row">
                                 <input type="checkbox" aria-label={`Tick ${f.name}`} title="Shown on the map, and moved by Move" checked={!f.hidden}
                                   onChange={(e) => tickItem(l.id, f.id, e.target.checked)} />
@@ -352,6 +371,10 @@ export function KmlLayersPage() {
                                   <Icon d={GEOM_ICON[f.geom].d} />
                                 </span>
                                 <span className="kml-row__name">{f.name}</span>
+                                <button type="button" className="icon-button kml-row__end" aria-label={`Delete ${f.name}`} title="Delete item" data-del={`item-${f.id}`}
+                                  onClick={() => deleteItem(source, l, i)}>
+                                  <Icon d={TRASH} />
+                                </button>
                               </li>
                             ))}
                           </ul>

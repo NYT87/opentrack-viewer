@@ -775,6 +775,17 @@ Reason: an open activity is state of its own, so giving each page its own store 
 
 Tests: `src/state/activityStore.test.ts` (each store keeps its own activity, replaced, closed and read independently, the hand-over as the same object, a sport set on one), `src/domain/laps/compare.test.ts` (RPM, gear, G and `derived`), `src/components/trackColors.test.ts` (the speed range and its palette ends, joined stretches, gaps and segments, the gap colours), `src/components/trackSessionStats.test.ts` (the header figures of a known session, the device line), `src/components/ActivityMap.test.tsx` (the coloured layer's place and data), `src/app/TrackSessionPage.test.tsx` (the route and entry points, the hand-over, the header, the lap table, the charts for the best and a picked lap, derived G, one cursor across the charts and the map, comparison, *Colour by*, a file with no timed route), and `e2e/track-session.spec.ts` (a log opened to the lap table, a lap picked, the charts and the cursor, *Colour by*, the hand-over and the viewer keeping its file).
 
+### TD-117: An Item of an Opened Layer Is Deleted by `deleteFeatures` With Its Own Button, and the Focus Moves to a Neighbour
+
+Decision (`AV-1502`, GitHub issue #86): every item row of an opened layer on the KML layers page ends in a trash button (`Delete <item name>`, title "Delete item"), for every kind, which commits `deleteFeatures(project, [id])`, the operation *Tracks* already uses, and drops the id from the picks. There is no confirmation, as the page's other deletes. A layer whose last item goes is dropped by `deleteFeatures`, as before; the file row stays.
+
+- **Focus.** The page records the keys of the places the focus may go, best first (the next item's delete button, else the previous one's, else the layer's, else the file's name field), and an effect after the project changes focuses the first still on the page. Buttons are found by a `data-del` attribute, not by refs, since the rows come and go. A layer emptied by the delete is gone, so the file's name field is the one reached then: not the file's delete button, which has no confirmation, so a second Enter would delete the whole file.
+- **Names.** Items may share a name; the label is `Delete <name>` regardless, as the layer rows' is.
+
+Reason: the model already had the operation and the page the icon and the row layout, so the change is a button and the focus; a keyboard reader who deleted an item would otherwise be dropped to the top of the page.
+
+Tests: `src/kml/kmlLayers.test.ts` (one item gone, the rest and their order kept, the last item drops its layer), `src/app/KmlLayersPage.test.tsx` (the button for a line, an other shape and a point; the focus on the next, the previous and the file's name field), and `e2e/kml-delete-item.spec.ts` (a point and a line deleted, the saved KML without them).
+
 ### TD-097: The Map Video's MP4 Asks for the Encoder the Panel Checked, With No Hardware Preference
 
 Decision: the map video's export (`src/mapVideo/export/encodeWorker.ts`) creates its H.264 `VideoSampleSource` with `hardwareAcceleration: 'no-preference'`, as its VP9 one always did, instead of `'prefer-hardware'`. The panel decides whether MP4 is offered with `canEncodeVideo('avc', ...)`, which states no preference, so the export now asks the browser the same question and cannot refuse what the panel offered.
