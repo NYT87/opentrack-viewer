@@ -1,3 +1,4 @@
+import type { OverlayLapSource } from '../../overlay/laps';
 import { Map as MapLibreMap, addProtocol, removeProtocol, setWorkerUrl } from 'maplibre-gl';
 // See ActivityMap: once bundled, MapLibre cannot find its worker on its own.
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -34,6 +35,8 @@ export interface MapVideoRenderInput {
   units: UnitSystem;
   maptilerKey: string;
   photoImages?: ReadonlyMap<string, PhotoImage>;
+  /** AV-1304 (TD-112). The laps the lap components are timed by. */
+  laps?: OverlayLapSource;
   /** AV-1018. The reader's own figures for a zones component, from the session; they are drawn with, not stored. */
   personal?: PersonalFigures;
 }
@@ -227,7 +230,7 @@ export async function openMapVideoRenderer(
   input: MapVideoRenderInput,
   options: { signal?: AbortSignal; onWaiting?: (waiting: RenderWaiting) => void } = {},
 ): Promise<MapVideoRenderer> {
-  const { activity, model, settings, units, maptilerKey, photoImages, personal } = input;
+  const { activity, model, settings, units, maptilerKey, photoImages, personal, laps } = input;
   const { width, height } = settings.output;
   // AV-1030 (TD-102). Each image of the overlay is decoded once for the export, here on the page, before any map is asked for, and closed with the renderer.
   const decoded = await decodeTemplateImages(settings.overlay?.components ?? [], { width, height });
@@ -268,7 +271,7 @@ export async function openMapVideoRenderer(
     closeImages(decoded.images.values());
     throw new OverlayExportError('unsupported_browser', 'This browser cannot draw the video’s frames.');
   }
-  const figures = createMapVideoFigures({ activity, model, settings, units, width, height, photoImages, personal, images: decoded.images });
+  const figures = createMapVideoFigures({ activity, model, settings, units, laps, width, height, photoImages, personal, images: decoded.images });
   const credit = mapVideoAttribution(settings);
 
   return {

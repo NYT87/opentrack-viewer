@@ -1,5 +1,6 @@
 import { fontStack } from '../fonts';
-import { DEFAULT_DIAL, dialAngle, dialMajorStep, dialTickLabel, dialTicks } from '../dial';
+import { DEFAULT_DIAL, dialAngle, dialMajorStep, dialTickLabel, dialTicks, rangeFraction } from '../dial';
+import { RED_ZONE_COLOR, isShiftLit } from '../motorsport';
 import { figureLayout, haloShadow, type FigureLayout } from '../figureLayout';
 import { needsHalo, type ResolvedOverlayComponent } from '../template';
 import type { Box, OverlayContext2D } from './drawOverlay';
@@ -77,6 +78,17 @@ export function drawDial(ctx: OverlayContext2D, box: Box, ready: Ready, em: numb
     ctx.stroke();
   }
 
+  // AV-1304 (TD-112). A red zone from its value to the end of the range, over the fill: the arc is red there whatever the value.
+  if (setting.redFrom !== undefined) {
+    const from = rangeFraction(setting.redFrom, range);
+    if (from < 1) {
+      ctx.strokeStyle = RED_ZONE_COLOR;
+      ctx.beginPath();
+      ctx.arc(cx, cy, arcRadius, dialAngle(setting.sweep, from), end);
+      ctx.stroke();
+    }
+  }
+
   // The ticks, inside the arc: major ones longer.
   const outer = R - arcWidth - DIAL_GEOMETRY.tickGap * R;
   ctx.strokeStyle = setting.trackColor;
@@ -115,6 +127,31 @@ export function drawDial(ctx: OverlayContext2D, box: Box, ready: Ready, em: numb
   });
 
   drawLabelValue(ctx, ready, layout, em, { x: cx, top: textTop, align: 'center', maxWidth: 1.5 * R });
+
+  // AV-1304. The shift light: a lamp in the box's top-right corner, dark until the value reaches its figure.
+  if (setting.shiftLight && ready.value !== undefined) {
+    const lamp = setting.shiftLight;
+    const radius = Math.max(3, 0.3 * em);
+    const lx = box.x + box.w - 0.7 * em - radius;
+    const ly = box.y + 0.7 * em + radius;
+    const lit = isShiftLit(ready.value, lamp);
+    ctx.fillStyle = lamp.color;
+    ctx.globalAlpha = lit ? 1 : 0.2;
+    ctx.beginPath();
+    ctx.arc(lx, ly, radius, 0, Math.PI * 2);
+    ctx.fill();
+    if (lit) {
+      ctx.shadowColor = lamp.color;
+      ctx.shadowBlur = radius;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+    }
+    ctx.strokeStyle = lamp.color;
+    ctx.lineWidth = Math.max(1, 0.1 * radius);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
 
   // The pointer, over the text.
   ctx.fillStyle = setting.needleColor;

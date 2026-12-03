@@ -204,7 +204,7 @@ describe('the four types in a layout file', () => {
       'Gradient indicator was left out: it is drawn only on a video.',
       'Compass was left out: it is drawn only on a video.',
     ]);
-    expect(MOMENT_COMPONENT_TYPES).toEqual(['zones', 'dial', 'chart', 'gradient', 'compass', 'splits']);
+    expect(MOMENT_COMPONENT_TYPES).toEqual(['zones', 'dial', 'chart', 'gradient', 'compass', 'splits', 'steering', 'gForce', 'lapTimer', 'sectorTimes', 'lapDelta']);
   });
 
   it('leaves splits out of a still too, with its own warning (AV-1021)', () => {

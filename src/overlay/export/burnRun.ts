@@ -111,6 +111,7 @@ export async function runBurn(options: BurnRunOptions): Promise<BurnRunResult> {
   const timeline = buildOverlayTimeline(request.activity, {
     video: videoClockOf(request),
     offsetSeconds: request.offsetSeconds,
+    laps: request.laps,
     // AV-1025. A stopwatch counts from the cut's start.
     cutStartSeconds: request.trim?.start,
   });

@@ -2003,3 +2003,40 @@ Acceptance criteria:
 - **The privacy trim** (TD-091) never changes timing, only drawing.
 - Tests: crossings on synthetic laps (direction, a near miss, GPS jitter at the line, the 10 s rule, a recording gap); interpolated crossing times; sector sums and the theoretical best; out and in laps; point to point; the predictive delta against a known lap; logger laps preferred and switchable; lines saved, offered again by place, and removed; a browser test drawing a line on the map and reading the lap list.
 
+
+#### AV-1304: Motorsport Overlay Components: Tachometer, Gear, Pedal Bars, Steering, G-Force Plot, Lap Timer, Sector Times, Delta Bar, Track Map, and a Motorsport Layout
+
+Dependencies: AV-1301, AV-1303, AV-1016, AV-1019, AV-1023
+
+GitHub issue #31. The channels (#28) and the lap timing (#30) exist, but nothing in the overlay draws them as a motorsport video needs.
+
+Acceptance criteria:
+- **Lap data in the overlay.** The overlay timeline takes the laps it times by: the file's laps for a motorsport log that states two or more (unless the viewer's *Lap timing* chose *My lines*), else the viewer's lines when the route crosses their start line, else the newest saved set whose start line the route crosses (TD-111). This is resolved on the page and passed to every timeline that draws a moment (the preview, the canvas, every export and its worker, the map video), so all of them agree; the layout file never stores lines. The overlay page says in one line where its laps come from, or that there are none and how to draw them.
+- **Tachometer.** The dial (AV-1019) gains an optional red zone (from an RPM to the end, drawn red on the arc) and an optional shift light (a lamp that lights at an RPM the reader sets, in a colour the reader sets). The registry's tachometer is a dial of engine RPM with both set from the activity's range.
+- **Gear.** A large gear figure (`N`, `R`, `1`…), the existing `gear` metric, as a registry entry.
+- **Pedal bars.** The bar gauge gains a vertical orientation and an optional value; the registry's throttle (green) and brake (red; pressure, else the switch as 0 or 100 %) bars use them.
+- **Steering.** A new component: a wheel turned by the steering angle (positive right), with the angle written optionally.
+- **G-force plot.** A new component: a friction circle with rings every 0.5 g to its range (1 to 5 g), the current point, and a fading trail over a set number of seconds (0 to 10), axis labels in g; it says "derived" when either G is derived (TD-109).
+- **Lap timer.** A new component: the current lap's number and running time, the last lap and the best lap so far; nothing for an out or in lap but "Out lap" / "In lap".
+- **Sector times.** A new component: the current lap's sectors as they are completed, each against the best of that sector so far, coloured faster or slower, with the word as well.
+- **Delta bar.** A new component: the predictive gap to the best lap (`predictiveDelta`, TD-111) as a bar from the centre (green when ahead, red when behind, a range the reader sets) with the signed figure ("−0.42"), and optionally the predicted lap time.
+- **Track map.** The route inset gains *Mark the timing lines*: the start/finish (and finish) and sector lines drawn across the route.
+- **Motorsport layout.** *Start from* gains *Motorsport*, laid out for landscape (16:9) and portrait (9:16): tachometer, gear, pedal bars, G plot, lap timer, delta bar and track map, the entries the activity cannot supply left out.
+- **Every component** is customisable as the others are (position, size, colours, text sizes, halo, font), smoothing is offered where a source allows it (G, steering, throttle), all are drawn by the shared renderer (preview, PNG, WebM, burned-in MP4, map video), and the registry offers them under *Motorsport*, disabled with the reason when a channel or the laps are missing.
+- Tests: renderer geometry for each component (needle and red zone, shift light, gear, bar levels both ways, the wheel's angle, the friction circle's point and trail, the delta's sign and colour, the lap timer and sectors at known moments); the lap source resolved in its three ways; registry entries and their disabled states; editor controls; the layout at 16:9 and 9:16 inside the frame without overlap; a browser test reading an exported frame for the tachometer, the G plot and the delta bar.
+
+#### AV-1305: Lap Comparison: Two Laps of One Session or Two, Aligned by Distance, on the Map, on Charts and in the Overlay
+
+Dependencies: AV-1303, AV-1304
+
+GitHub issue #32. A lap list says which lap was quicker but not where the time went.
+
+Acceptance criteria:
+- **Alignment.** A pure function aligns two laps by distance along the lap from the start crossing, giving at each distance both laps' times, the time delta (compared lap minus reference lap: positive is slower), and their speed, throttle and brake where recorded.
+- **Choosing.** In the viewer's *Lap timing*, *Compare laps* picks a reference lap (default: the best) and a compared lap (default: the selected lap, else the last timed lap that is not the best) from the lap list.
+- **Map.** Both laps drawn over the route in two colours named in a legend, with a marker on each moving together at the cursor, by distance along the lap (default) or by time into the lap.
+- **Charts.** Against distance along the lap: speed, throttle and brake (where either lap has them) and the time delta, the two laps in the same two colours, with one cursor shared by the charts and the map.
+- **Two sessions.** *Compare with another session* opens a second file (held in memory only); its laps are timed by the same lines, and can be the compared lap. Allowed only while timing by lines; a session whose route does not cross the start line is refused with the reason.
+- **Overlay.** A *Lap comparison* registry entry under *Motorsport*: the delta bar and the track map with a ghost marker where the best lap was at the same distance (the route inset's *Ghost of the best lap*), drawn by the shared renderer.
+- **Privacy.** Nothing leaves the device and nothing new is stored.
+- Tests: alignment of two synthetic laps by distance; the delta curve against a known time loss in one corner; markers moving together by distance and by time; the ghost marker's position in the renderer; two sessions with the same lines, and one refused; a browser test comparing two laps.

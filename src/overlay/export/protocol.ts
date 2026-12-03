@@ -1,3 +1,4 @@
+import type { OverlayLapSource } from '../laps';
 import type { Activity } from '../../domain/activity';
 import type { UnitSystem } from '../../domain/units';
 import type { OverlayExportErrorCode } from './errors';
@@ -18,6 +19,8 @@ export interface ExportRequest {
   /** AV-1027 (TD-099). How video seconds become activity seconds; absent is real time. */
   videoWarp?: VideoTimeWarp;
   offsetSeconds: number;
+  /** AV-1304 (TD-112). The laps the lap components are timed by; plain data, so the worker times them as the page does. */
+  laps?: OverlayLapSource;
   /** TD-081. Where in the video the first frame is drawn: the trim's start. The frame count sets the end. */
   trimStartSeconds?: number;
   /**
@@ -74,6 +77,8 @@ export interface BurnRequest {
   /** AV-1027 (TD-099). How video seconds become activity seconds; absent is real time. */
   videoWarp?: VideoTimeWarp;
   offsetSeconds: number;
+  /** AV-1304 (TD-112). The laps the lap components are timed by; plain data, so the worker times them as the page does. */
+  laps?: OverlayLapSource;
   /** TD-081. The part of the video rendered, in its own seconds; absent, the whole. */
   trim?: { start: number; end: number };
   units: UnitSystem;

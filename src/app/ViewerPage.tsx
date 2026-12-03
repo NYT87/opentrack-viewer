@@ -14,6 +14,8 @@ import { LOG_TEXT_EXTENSIONS, SUPPORTED_FORMATS } from '../parsers/detectFormat'
 import { LapsPanel, hasUsefulLaps } from '../components/LapsPanel';
 import { LapTimingPanel } from '../components/LapTimingPanel';
 import { timingLineCollection, useLapTiming } from '../components/useLapTiming';
+import { useLapComparison } from '../components/useLapComparison';
+import { ComparisonLegend } from '../components/LapComparisonCharts';
 import { MapPlaceholder } from '../components/MapPlaceholder';
 import { ACTIVITY_TITLE_ID, SummaryPanel } from '../components/SummaryPanel';
 import { buildSummaryStats } from '../components/summaryStats';
@@ -97,6 +99,8 @@ export function ViewerPage() {
 
   // AV-1303 (TD-111). The lap list, and the lines (and the one being drawn) the map shows.
   const timing = useLapTiming(activity);
+  // AV-1305 (TD-113). Two laps compared: drawn on the map in two colours, with a marker each at the charts' cursor.
+  const lapComparison = useLapComparison(activity, timing);
   const timingMode = useLapTimingStore((state) => state.mode);
   const timingStart = useLapTimingStore((state) => state.start);
   const timingFinish = useLapTimingStore((state) => state.finish);
@@ -440,12 +444,15 @@ export function ViewerPage() {
                       onRouteClick={timingDrawing ? undefined : setSelectedPoint}
                       onMapClick={timingDrawing ? placeTimingPoint : undefined}
                       timingLines={timingLines}
+                      comparisonLines={lapComparison.active?.lines}
+                      comparisonMarkers={lapComparison.active?.markerPoints}
                       drawing={timingDrawing !== undefined}
                       onCenterChange={setTimingMapCenter}
                       units={unitSystem}
                       description={`Map of the route, ${formatDistance(readyActivity.derived?.distanceMeters, unitSystem)} from the blue start dot to the dark finish dot. The charts below step along it with the arrow keys.`}
                     />
                   </Suspense>
+                  {lapComparison.active && <ComparisonLegend comparison={lapComparison.active} />}
                 </section>
               )}
             </div>
@@ -453,7 +460,7 @@ export function ViewerPage() {
 
           {showTiming && (
             <section className="box" id="activity-lap-timing" tabIndex={-1}>
-              <LapTimingPanel key={readyActivity.id} timing={timing} />
+              <LapTimingPanel key={readyActivity.id} timing={timing} comparison={lapComparison} />
             </section>
           )}
 

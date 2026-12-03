@@ -68,7 +68,7 @@ export function lapTrace(samples: TimingSample[], startMs: number, endMs: number
 }
 
 /** `ys` at `x` on a rising `xs`, by linear interpolation, held at the ends. */
-function interpolate(xs: number[], ys: number[], x: number): number {
+export function interpolate(xs: number[], ys: number[], x: number): number {
   const last = xs.length - 1;
   if (x <= xs[0]!) return ys[0]!;
   if (x >= xs[last]!) return ys[last]!;

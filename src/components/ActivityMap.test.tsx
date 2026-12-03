@@ -703,3 +703,34 @@ describe('ActivityMap timing lines (AV-1303)', () => {
     expect(onCenterChange).toHaveBeenLastCalledWith({ lat: 10, lon: -179 });
   });
 });
+
+describe('ActivityMap lap comparison (AV-1305, TD-113)', () => {
+  const lines = (role: 'reference' | 'compared'): GeoJSON.Feature<GeoJSON.LineString, { role: string }> => ({
+    type: 'Feature',
+    properties: { role },
+    geometry: { type: 'LineString', coordinates: [[-0.2, 51.6], [-0.2, 51.61]] },
+  });
+  const collection = (...features: GeoJSON.Feature[]): GeoJSON.FeatureCollection => ({ type: 'FeatureCollection', features });
+  const dot = (role: string): GeoJSON.Feature => ({ type: 'Feature', properties: { role }, geometry: { type: 'Point', coordinates: [-0.2, 51.6] } });
+
+  beforeEach(() => resetMapLibreMock());
+
+  it('draws the two laps in two colours by role and a marker each, keeps them current and never moves the camera', () => {
+    const { rerender } = renderMap();
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    const fits = map.fitBoundsCalls.length;
+    // Both layers are coloured by the feature's role: the legend names which colour is which.
+    const colours = ['activity-compare-line', 'activity-compare-marker-dot'].map((id) => JSON.stringify(map.layers.find((layer) => layer.id === id)?.paint));
+    for (const colour of colours) expect(colour).toContain('"match",["get","role"],"reference","#0072b2","#d55e00"');
+
+    rerender(<ActivityMap route={route} marker={emptyMarker} basemapEnabled comparisonLines={collection(lines('reference'), lines('compared'))} comparisonMarkers={collection(dot('reference'), dot('compared'))} />);
+    expect((map.sources.get('activity-compare')?.data as GeoJSON.FeatureCollection).features.map((f) => f.properties?.role)).toEqual(['reference', 'compared']);
+    expect((map.sources.get('activity-compare-marker')?.data as GeoJSON.FeatureCollection).features).toHaveLength(2);
+    expect(map.fitBoundsCalls).toHaveLength(fits);
+
+    rerender(<ActivityMap route={route} marker={emptyMarker} basemapEnabled />);
+    expect(map.sources.get('activity-compare')?.data).toMatchObject({ features: [] });
+    expect(map.sources.get('activity-compare-marker')?.data).toMatchObject({ features: [] });
+  });
+});

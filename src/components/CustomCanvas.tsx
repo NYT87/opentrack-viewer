@@ -1,3 +1,4 @@
+import { useOverlayLapSource } from './useOverlayLapSource';
 import { LAYOUT_FILE_MAX_BYTES } from '../overlay/staticImage';
 import { PrivacyTrimField } from './PrivacyTrimField';
 import { useTemplateImages } from './useTemplateImages';
@@ -116,7 +117,7 @@ import {
 import { ElementRows } from './ElementRows';
 import { SummaryFields, writtenByHand } from './StillValueFields';
 import { ColorField } from './ColorField';
-import { ChartEditor, ClockEditor, CompassEditor, DialEditor, GradientEditor, SplitsEditor, StopwatchEditor } from './MomentEditors';
+import { BarEditor, ChartEditor, ClockEditor, CompassEditor, DialEditor, GForceEditor, GradientEditor, LapDeltaEditor, LapTimerEditor, SectorTimesEditor, SplitsEditor, SteeringEditor, StopwatchEditor } from './MomentEditors';
 import { RouteInsetEditor } from './RouteInsetEditor';
 import { routeInsetOf } from '../overlay/routeInset';
 import { insetStyleUrl } from '../overlay/insetMapStyle';
@@ -280,13 +281,16 @@ export function CustomCanvas({
     [activity],
   );
   const durationSeconds = host ? host.timeline.durationSeconds : video ? (video.timing?.durationSeconds ?? media?.durationSeconds ?? 0) : activitySpan;
+  // AV-1304 (TD-112). The laps the lap components time by, the same for the preview and every export.
+  const { source: laps } = useOverlayLapSource(activity);
   const builtTimeline = useMemo(
     () =>
       buildOverlayTimeline(activity, {
         video: { durationSeconds, start: video?.timing?.start, warp: video ? videoWarp : undefined },
         offsetSeconds: video ? offsetSeconds : 0,
+        laps,
       }),
-    [activity, durationSeconds, video, videoWarp, offsetSeconds],
+    [activity, durationSeconds, video, videoWarp, offsetSeconds, laps],
   );
   // AV-1025. A stopwatch counts from the cut's start here as it does in the exports; applied to the
   // built timeline, so dragging the trim handle does not rebuild it.
@@ -306,7 +310,7 @@ export function CustomCanvas({
     () =>
       still
         ? canvasElementChoices(timeline, stillContext)
-            .filter((choice) => !choice.key.startsWith('metric:') && !choice.key.startsWith('gauge:') && !choice.key.startsWith('predefined:') && !choice.key.startsWith('zones:') && !choice.key.startsWith('dial:') && !choice.key.startsWith('chart:') && choice.key !== 'gradient' && choice.key !== 'compass' && choice.key !== 'splits' && choice.key !== 'progress')
+            .filter((choice) => !choice.key.startsWith('metric:') && !choice.key.startsWith('gauge:') && !choice.key.startsWith('predefined:') && !choice.key.startsWith('zones:') && !choice.key.startsWith('dial:') && !choice.key.startsWith('chart:') && choice.key !== 'gradient' && choice.key !== 'compass' && choice.key !== 'splits' && choice.key !== 'progress' && choice.group !== 'Motorsport')
             .map((choice) => (choice.group === 'Live figures' ? { ...choice, group: 'Along the route' as const } : choice))
         : canvasElementChoices(timeline, stillContext),
     [timeline, stillContext, still],
@@ -788,6 +792,12 @@ export function describeCanvasComponent(component: OverlayComponent): string {
   if (component.type === 'splits') return component.display?.label?.trim() || 'Splits';
   if (component.type === 'gradient') return component.display?.label?.trim() || 'Gradient indicator';
   if (component.type === 'compass') return component.display?.label?.trim() || 'Compass';
+  // AV-1304 (TD-112). The motorsport components, named for what they are.
+  if (component.type === 'steering') return component.display?.label?.trim() || 'Steering wheel';
+  if (component.type === 'gForce') return component.display?.label?.trim() || 'G-force plot';
+  if (component.type === 'lapTimer') return component.display?.label?.trim() || 'Lap timer';
+  if (component.type === 'sectorTimes') return component.display?.label?.trim() || 'Sector times';
+  if (component.type === 'lapDelta') return component.display?.label?.trim() || 'Delta bar';
   if (component.type === 'routeInset') return 'Route with position';
   if (component.type === 'progress') return 'Progress bar';
   if (component.type === 'elevationProfile') return 'Elevation profile';
@@ -1404,12 +1414,14 @@ function ComponentEditor({
   // AV-1018. Zones are laid out and styled as a figure is: label colour, sizes, spacing, alignment and halo.
   const isZones = component.type === 'zones';
   // AV-1019. A dial, a chart, a gradient indicator and a compass are laid out and styled as a figure is, each with settings of its own.
-  const isMoment = component.type === 'dial' || component.type === 'chart' || component.type === 'gradient' || component.type === 'compass';
+  // AV-1304. So are the motorsport components: the wheel, the G plot, the lap timer, the sector times and the delta bar.
+  const isMotorsport = component.type === 'steering' || component.type === 'gForce' || component.type === 'lapTimer' || component.type === 'sectorTimes' || component.type === 'lapDelta';
+  const isMoment = component.type === 'dial' || component.type === 'chart' || component.type === 'gradient' || component.type === 'compass' || isMotorsport;
   // AV-1021. Splits are laid out and styled as a figure is, with settings of their own; their text sits left, with a rate at the right.
   const isSplits = component.type === 'splits';
   const isFigureLike = isData || isZones || isMoment || isSplits;
   // The text of a dial, a chart and a compass sits where the picture puts it; only a gradient indicator's follows the alignment.
-  const honoursAlign = !(component.type === 'dial' || component.type === 'chart' || component.type === 'compass' || isSplits);
+  const honoursAlign = !(component.type === 'dial' || component.type === 'chart' || component.type === 'compass' || isSplits || isMotorsport);
   const isStill = STILL_IMAGE_COMPONENT_TYPES.includes(component.type);
   const isLine = component.type === 'routeInset' || component.type === 'elevationProfile';
   const shape: OverlayShapeSetting | undefined = component.type === 'shape' ? (component.shape ?? DEFAULT_SHAPE) : undefined;
@@ -1439,7 +1451,8 @@ function ComponentEditor({
     : 0;
   const numeric = component.source?.kind === 'metric' && !['pace', 'elapsed', 'moving', 'heading', 'averagePace', 'averageMovingPace', 'stopwatch', 'clock', 'engineRpm', 'gear', 'throttle', 'brakeSwitch', 'steering', 'lateralG', 'longitudinalG'].includes(component.source.metric);
 
-  const smoothingField = canSmooth(component.source) && (
+  // AV-1304. The G plot has no source of its own, and both its channels may be averaged.
+  const smoothingField = (canSmooth(component.source) || component.type === 'gForce') && (
     <PercentField
       id={`${id}-smoothing`}
       label="Smoothing (s)"
@@ -1614,7 +1627,7 @@ function ComponentEditor({
               id={`${id}-label`}
               className="input"
               type="text"
-              placeholder={component.type === 'gradient' ? 'Grade' : component.type === 'compass' ? 'Heading' : isSplits ? 'Split' : describeCanvasComponent({ ...component, display: undefined }).replace(/ (gauge|dial|chart)$/, '')}
+              placeholder={component.type === 'gradient' ? 'Grade' : component.type === 'compass' ? 'Heading' : isSplits ? 'Split' : isMotorsport ? describeCanvasComponent({ ...component, display: undefined }) : describeCanvasComponent({ ...component, display: undefined }).replace(/ (gauge|dial|chart)$/, '')}
               value={component.display?.label ?? ''}
               onChange={(event) => {
                 const label = sanitizeLabel(event.target.value).split('\n')[0]!.slice(0, 40);
@@ -1623,7 +1636,7 @@ function ComponentEditor({
             />
           </div>
           )}
-          {component.type !== 'gradient' && component.type !== 'compass' && (
+          {component.type !== 'gradient' && component.type !== 'compass' && !isMotorsport && (
           <div className="overlay-controls__field">
             <label htmlFor={`${id}-units`}>Units</label>
             <select id={`${id}-units`} className="select" value={component.unitMode} onChange={(event) => updateFigure((current) => ({ ...current, unitMode: event.target.value as OverlayUnitMode }))}>
@@ -1678,6 +1691,7 @@ function ComponentEditor({
           {isData && component.source?.kind === 'metric' && component.source.metric === 'stopwatch' && <StopwatchEditor id={id} component={component} onChange={(patch) => update(patch)} />}
           {isData && component.source?.kind === 'metric' && component.source.metric === 'clock' && <ClockEditor id={id} component={component} onChange={(patch) => updateFigure(patch)} />}
           {isData && smoothingField}
+          {component.type === 'gauge' && <BarEditor id={id} component={component} onChange={(patch) => update(patch)} />}
           {numeric && component.type !== 'compass' && (
             <div className="overlay-controls__field">
               <label htmlFor={`${id}-decimals`}>Decimal places</label>
@@ -1719,6 +1733,11 @@ function ComponentEditor({
       {component.type === 'gradient' && <GradientEditor id={id} component={component} smoothingField={smoothingField} onChange={(patch) => update(patch)} />}
       {isSplits && <SplitsEditor id={id} component={component} timeline={timeline} units={units} frame={frame} onChange={(patch) => update(patch)} />}
       {component.type === 'compass' && <CompassEditor id={id} component={component} smoothingField={smoothingField} onChange={(patch) => update(patch)} />}
+      {component.type === 'steering' && <SteeringEditor id={id} component={component} smoothingField={smoothingField} onChange={(patch) => update(patch)} />}
+      {component.type === 'gForce' && <GForceEditor id={id} component={component} smoothingField={smoothingField} onChange={(patch) => update(patch)} />}
+      {component.type === 'lapTimer' && <LapTimerEditor id={id} component={component} onChange={(patch) => update(patch)} />}
+      {component.type === 'sectorTimes' && <SectorTimesEditor id={id} component={component} onChange={(patch) => update(patch)} />}
+      {component.type === 'lapDelta' && <LapDeltaEditor id={id} component={component} onChange={(patch) => update(patch)} />}
 
       {component.type === 'elevationProfile' && (
         <label className="overlay-controls__choice">

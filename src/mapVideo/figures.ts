@@ -1,3 +1,4 @@
+import type { OverlayLapSource } from '../overlay/laps';
 import type { Activity, ActivitySport } from '../domain/activity';
 import type { UnitSystem } from '../domain/units';
 import { createOverlayRenderer, type OverlayContext2D } from '../overlay/export/drawOverlay';
@@ -48,9 +49,9 @@ function shownFrom(model: Pick<MapVideoModel, 'route'>, settings: Pick<MapVideoS
  * than racing through the minutes the beat skips. The intro shows the start
  * and the outro the end.
  */
-export function mapVideoOverlayTimeline(activity: Activity, model: MapVideoModel, settings?: Pick<MapVideoSettings, 'privacyTrim'>): OverlayTimeline {
+export function mapVideoOverlayTimeline(activity: Activity, model: MapVideoModel, settings?: Pick<MapVideoSettings, 'privacyTrim'>, laps?: OverlayLapSource): OverlayTimeline {
   // Anchored at the activity's first timed point, with no offset: video time is activity time.
-  const base = buildOverlayTimeline(activity, { video: { durationSeconds: Number.MAX_SAFE_INTEGER } });
+  const base = buildOverlayTimeline(activity, { video: { durationSeconds: Number.MAX_SAFE_INTEGER }, laps });
   const firstMs = activity.points.find((point) => point.time instanceof Date && Number.isFinite(point.time.getTime()))?.time?.getTime();
   const { timeline, route } = model;
   // TD-088 (TD-084). The live climb counts from where the route starts: what the privacy trim hides is no part of it.
@@ -81,7 +82,9 @@ export function mapVideoOverlayTimeline(activity: Activity, model: MapVideoModel
     return { ...sample, videoTimeSeconds: videoSeconds, values, progress: route.totalMeters > 0 ? frame.sample.distance / route.totalMeters : 0 };
   };
 
-  return { ...base, durationSeconds: length, alignment: undefined, sampleAt };
+  // AV-1304 (TD-112). The timing lines sit at the real start, which a privacy trim hides: timing is whole, the lines are not drawn.
+  const cut = settings && (settings.privacyTrim.startMeters > 0 || settings.privacyTrim.endMeters > 0);
+  return { ...base, ...(cut ? { lapLines: undefined } : {}), durationSeconds: length, alignment: undefined, sampleAt };
 }
 
 /** Runners read pace, everyone else speed: the overview's own rule (TD-017). */
@@ -150,6 +153,8 @@ export interface MapVideoFiguresInput {
   model: MapVideoModel;
   settings: MapVideoSettings;
   units: UnitSystem;
+  /** AV-1304 (TD-112). The laps the lap components are timed by. */
+  laps?: OverlayLapSource;
   /** The canvas drawn on: the video's size for the export, the preview's for the preview. */
   width: number;
   height: number;
@@ -202,8 +207,8 @@ export function drawPhoto(ctx: OverlayContext2D, photo: PhotoImage, shown: { ela
 
 /** The figures of a map video, ready to draw at any moment. */
 export function createMapVideoFigures(input: MapVideoFiguresInput): MapVideoFigures {
-  const { activity, model, settings, units, width, height, readerTimeZone, photoImages, personal, images, frameWidth } = input;
-  const timeline = mapVideoOverlayTimeline(activity, model, settings);
+  const { activity, model, settings, units, width, height, readerTimeZone, photoImages, personal, images, frameWidth, laps } = input;
+  const timeline = mapVideoOverlayTimeline(activity, model, settings, laps);
   const shown = shownActivity(activity, model, settings);
   const overlay = settings.overlay && settings.overlay.components.length > 0
     ? createOverlayRenderer({ template: settings.overlay, timeline, activity: shown, units, width, height, readerTimeZone, personal, images, frameWidth })

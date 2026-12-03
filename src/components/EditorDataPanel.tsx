@@ -1,3 +1,4 @@
+import { useOverlayLapSource } from './useOverlayLapSource';
 import { useId, useMemo, useState } from 'react';
 import type { Activity } from '../domain/activity';
 import type { UnitSystem } from '../domain/units';
@@ -48,13 +49,16 @@ const fileBase = (name: string) =>
 export function EditorDataPanel({ video, activity, offsetSeconds, videoWarp, trim, privacyTrim, units, media, save = download }: EditorDataPanelProps) {
   const id = useId();
   const durationSeconds = video.timing?.durationSeconds ?? media?.durationSeconds;
+  // AV-1304 (TD-112). The laps the lap components time by, the same for the preview and every export.
+  const { source: laps } = useOverlayLapSource(activity);
   const timeline = useMemo(
     () =>
       buildOverlayTimeline(activity, {
         video: { durationSeconds: durationSeconds ?? 0, start: video.timing?.start, warp: videoWarp },
         offsetSeconds,
+        laps,
       }),
-    [activity, durationSeconds, video.timing?.start, videoWarp, offsetSeconds],
+    [activity, durationSeconds, video.timing?.start, videoWarp, offsetSeconds, laps],
   );
   const figures = useMemo(() => figuresOf(timeline), [timeline]);
   const [chosen, setChosen] = useState<Set<string> | undefined>(undefined);

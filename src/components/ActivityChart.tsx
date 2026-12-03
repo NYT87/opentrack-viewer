@@ -60,7 +60,7 @@ export function chartGutter(series: ChartSeries, units: UnitSystem = 'metric'): 
 }
 
 /** Tracks the rendered width so ticks can be thinned against real pixels. */
-function useMeasuredWidth(ref: React.RefObject<HTMLElement | null>): number {
+export function useMeasuredWidth(ref: React.RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(FALLBACK_WIDTH);
 
   useEffect(() => {

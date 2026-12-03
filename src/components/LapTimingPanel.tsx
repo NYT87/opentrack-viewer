@@ -8,28 +8,20 @@ import {
   saveLineSet,
   type SavedLineSet,
 } from '../domain/laps/savedLines';
-import type { TimedLap } from '../domain/laps/timing';
-import { MISSING } from '../domain/units';
+import { lapName as lapLabel } from '../domain/laps/timing';
+import { MISSING, formatGap, formatLapTime } from '../domain/units';
 import { useInteractionStore } from '../state/interactionStore';
 import { useLapTimingStore, type LineKey } from '../state/lapTimingStore';
 import type { LapTiming } from './useLapTiming';
+import { LapComparisonCharts } from './LapComparisonCharts';
+import type { LapComparisonView } from './useLapComparison';
+import { countedCrossings, timingSamples } from '../domain/laps/crossings';
+import { timeLaps } from '../domain/laps/timing';
+import { parseActivityFile } from '../parsers';
+import { LOG_TEXT_EXTENSIONS, SUPPORTED_FORMATS } from '../parsers/detectFormat';
+import { toActivityError } from '../domain/errors';
 
-/** M:SS.mmm, or H:MM:SS.mmm: lap times to the millisecond. */
-export function formatLapTime(seconds: number | undefined): string {
-  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return MISSING;
-  const total = Math.round(seconds * 1000);
-  const hours = Math.floor(total / 3_600_000);
-  const minutes = Math.floor((total % 3_600_000) / 60_000);
-  const rest = (total % 60_000) / 1000;
-  const secs = rest.toFixed(3).padStart(6, '0');
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
-}
-
-/** "+0.42 s" or "-0.42 s", the sign always said. */
-export function formatGap(seconds: number): string {
-  const rounded = Math.round(seconds * 100) / 100;
-  return `${rounded > 0 ? '+' : rounded < 0 ? '-' : '±'}${Math.abs(rounded).toFixed(2)} s`;
-}
+export { formatGap, formatLapTime };
 
 /** "±0.05 s at 10 Hz": how closely a moment of the log can be placed. */
 export function formatPrecision(precision: { seconds: number; hz: number }): string {
@@ -78,24 +70,37 @@ function EndFields({ lineKey, gate, name }: { lineKey: LineKey; gate: Gate; name
   );
 }
 
-function lapLabel(lap: TimedLap): string {
-  return lap.kind === 'out' ? 'Out lap' : lap.kind === 'in' ? 'In lap' : `${lap.kind === 'run' ? 'Run' : 'Lap'} ${lap.number}`;
-}
-
 export interface LapTimingPanelProps {
   timing: LapTiming;
+  comparison: LapComparisonView;
 }
+
+const OTHER_ACCEPT = [...SUPPORTED_FORMATS, ...LOG_TEXT_EXTENSIONS].map((extension) => `.${extension}`).join(',');
+const refKey = (ref: { session: string; position: number }) => `${ref.session}:${ref.position}`;
+const parseRef = (key: string) => {
+  const [session, position] = key.split(':');
+  return { session: session === 'other' ? ('other' as const) : ('this' as const), position: Number(position) };
+};
 
 /**
  * AV-1303 (TD-111). Lap timing: the lines the reader draws on the map, and the laps they make. The
  * logger's own laps are the default for a motorsport log that states them.
  */
-export function LapTimingPanel({ timing }: LapTimingPanelProps) {
+export function LapTimingPanel({ timing, comparison }: LapTimingPanelProps) {
   const store = useLapTimingStore();
   const { mode, start, finish, sectors, drawing, mapCenter } = store;
+  const comparing = useLapTimingStore((state) => state.comparison);
+  const [otherNote, setOtherNote] = useState<string | undefined>();
+  const [otherReading, setOtherReading] = useState(false);
+  const otherInput = useRef<HTMLInputElement>(null);
+  /** A file still being read when the lines change, the panel goes or another file is chosen is no longer wanted. */
+  const otherAttempt = useRef(0);
+  const otherAbort = useRef<AbortController | undefined>(undefined);
+  const compareId = useId();
   const selectedLapIndex = useInteractionStore((state) => state.selectedLapIndex);
   const setSelectedLapIndex = useInteractionStore((state) => state.setSelectedLapIndex);
   const hoveredPointIndex = useInteractionStore((state) => state.hoveredPointIndex);
+  const unitSystem = useInteractionStore((state) => state.unitSystem);
   // Offered once, as the activity opens: the saved set whose start line its route crosses.
   const [offer, setOffer] = useState<SavedLineSet | undefined>(() => findSavedSetFor(timing.samples));
   const saved = useLapTimingStore((state) => state.saved);
@@ -158,6 +163,50 @@ export function LapTimingPanel({ timing }: LapTimingPanelProps) {
   useEffect(() => {
     if (usingLines) setSelectedLapIndex(undefined);
   }, [usingLines, mode, start, finish, sectors, setSelectedLapIndex]);
+
+  // A comparison whose laps are gone (a lap that is not timed now) closes rather than showing nothing.
+  useEffect(() => {
+    if (comparing && !comparison.active) useLapTimingStore.getState().closeComparison();
+  }, [comparing, comparison.active]);
+
+  // Leaving drops a file still being read; the lines it would be timed by are gone with the page.
+  const dropOtherRead = () => {
+    otherAttempt.current += 1;
+    otherAbort.current?.abort();
+    setOtherReading(false);
+  };
+  useEffect(() => () => void (otherAttempt.current += 1, otherAbort.current?.abort()), []);
+  // The lines it would be timed by changed, or timing by lines ended: a file still being read is let go.
+  useEffect(() => {
+    if (otherAbort.current) dropOtherRead();
+  }, [usingLines, mode, start, finish]);
+
+  const addOtherSession = async (file: File) => {
+    otherAbort.current?.abort();
+    const abort = new AbortController();
+    otherAbort.current = abort;
+    const attempt = (otherAttempt.current += 1);
+    setOtherNote(undefined);
+    setOtherReading(true);
+    try {
+      const { activity: opened } = await parseActivityFile(file, { signal: abort.signal });
+      const now = useLapTimingStore.getState();
+      // Lines changed, or another file was chosen, while this was read.
+      if (attempt !== otherAttempt.current || !now.start) return;
+      const route = timingSamples(opened.points);
+      if (countedCrossings(route, now.start).length === 0) {
+        setOtherNote(`That session does not cross this ${now.mode === 'pointToPoint' ? 'start' : 'start/finish'} line.`);
+      } else if (!timeLaps(route, { mode: now.mode, start: now.start, finish: now.finish, sectors: now.sectors }).laps.some((lap) => lap.seconds !== undefined)) {
+        setOtherNote('That session crosses the line but has no lap timed by these lines.');
+      } else {
+        now.setOther({ fileName: file.name, activity: opened });
+      }
+    } catch (error) {
+      if (attempt === otherAttempt.current) setOtherNote(toActivityError(error, 'unsupported_format').message);
+    } finally {
+      if (attempt === otherAttempt.current) setOtherReading(false);
+    }
+  };
 
   const readout = timing.readoutAt(hoveredPointIndex);
   const lines: { key: LineKey; gate: Gate }[] = [
@@ -345,6 +394,95 @@ export function LapTimingPanel({ timing }: LapTimingPanelProps) {
           Out and in laps, and laps with a recording gap, are not timed.
           {!usingLines && ' Sectors need lines: choose My lines.'}
         </p>
+      )}
+
+      {(comparison.canOpen || (usingLines && start && comparison.options.length > 0)) && (
+        <section className="lap-compare" aria-label="Compare laps">
+          <h4 className="laps__title">Compare laps</h4>
+          {!comparing && comparison.defaults && (
+            <button
+              type="button"
+              className="button"
+              onClick={keepFocus(() => store.openComparison({ ...comparison.defaults!, markers: 'distance' }))}
+            >
+              Compare laps
+            </button>
+          )}
+          {comparing && (
+            <div className="lap-compare__choose">
+              {(['reference', 'compared'] as const).map((role) => (
+                <label key={role}>
+                  {role === 'reference' ? 'Reference' : 'Compared'}{' '}
+                  <select
+                    value={refKey(comparing[role])}
+                    onChange={(event) => store.changeComparison({ [role]: parseRef(event.target.value) })}
+                  >
+                    <optgroup label="This session">
+                      {comparison.options.filter((option) => option.ref.session === 'this').map((option) => (
+                        <option key={refKey(option.ref)} value={refKey(option.ref)}>
+                          {option.label}, {formatLapTime(option.seconds)}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {comparison.otherName && (
+                      <optgroup label={`Other session: ${comparison.otherName}`}>
+                        {comparison.options.filter((option) => option.ref.session === 'other').map((option) => (
+                          <option key={refKey(option.ref)} value={refKey(option.ref)}>
+                            {option.label}, {formatLapTime(option.seconds)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </label>
+              ))}
+              <fieldset className="lap-timing__group">
+                <legend>Markers move</legend>
+                <label>
+                  <input type="radio" name={`compare-markers-${compareId}`} checked={comparing.markers === 'distance'} onChange={() => store.changeComparison({ markers: 'distance' })} /> By distance
+                </label>{' '}
+                <label>
+                  <input type="radio" name={`compare-markers-${compareId}`} checked={comparing.markers === 'time'} onChange={() => store.changeComparison({ markers: 'time' })} /> By time
+                </label>
+              </fieldset>
+              <button type="button" className="button" onClick={keepFocus(store.closeComparison)}>
+                Close
+              </button>
+            </div>
+          )}
+          {usingLines && start && (
+            <div className="lap-compare__other">
+              <input
+                ref={otherInput}
+                type="file"
+                hidden
+                accept={OTHER_ACCEPT}
+                data-testid="compare-session-input"
+                aria-label="File of the other session"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void addOtherSession(file);
+                }}
+              />
+              <button type="button" className="button" disabled={otherReading} onClick={() => otherInput.current?.click()}>
+                Compare with another session…
+              </button>
+              {comparison.otherName && (
+                <span>
+                  {' '}Other session: <strong>{comparison.otherName}</strong>{' '}
+                  <button type="button" className="button" aria-label={`Remove other session ${comparison.otherName}`} onClick={keepFocus(store.removeOther)}>
+                    Remove
+                  </button>
+                </span>
+              )}
+              <p className="laps__note" aria-live="polite">
+                {otherReading ? 'Reading the other session in this tab…' : (otherNote ?? 'The file is read in this tab and kept in memory only; it is not saved or sent.')}
+              </p>
+            </div>
+          )}
+          {comparison.active && <LapComparisonCharts comparison={comparison.active} units={unitSystem} />}
+        </section>
       )}
 
       <p className="laps__note lap-timing__readout" data-testid="lap-delta">

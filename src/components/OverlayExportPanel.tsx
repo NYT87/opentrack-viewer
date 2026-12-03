@@ -1,3 +1,4 @@
+import { useOverlayLapSource } from './useOverlayLapSource';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Activity } from '../domain/activity';
 import { formatDuration, type UnitSystem } from '../domain/units';
@@ -218,14 +219,17 @@ export function OverlayExportPanel({
   );
   const durationSeconds = video ? (video.timing?.durationSeconds ?? media?.durationSeconds) : activitySpan;
   const videoStart = video?.timing?.start;
+  // AV-1304 (TD-112). The laps the lap components time by, the same for the preview and every export.
+  const { source: laps } = useOverlayLapSource(activity);
   const effectiveOffset = video ? offsetSeconds : 0;
   const timeline = useMemo(
     () =>
       buildOverlayTimeline(activity, {
         video: { durationSeconds: durationSeconds ?? 0, start: videoStart, warp: video ? videoWarp : undefined },
         offsetSeconds: effectiveOffset,
+        laps,
       }),
-    [activity, durationSeconds, videoStart, videoWarp, video, effectiveOffset],
+    [activity, durationSeconds, videoStart, videoWarp, video, effectiveOffset, laps],
   );
 
   // TD-081. A video's frames run over the part kept; an activity alone has nothing to trim.
@@ -386,6 +390,7 @@ export function OverlayExportPanel({
         videoStart,
         ...(video && videoWarp ? { videoWarp } : {}),
         offsetSeconds: effectiveOffset,
+        ...(laps ? { laps } : {}),
         ...(range?.trimmed ? { trimStartSeconds: range.start } : {}),
         ...(startTimecode ? { startTimecode } : {}),
         ...(bySource ? { numberFramesBySource: true } : {}),

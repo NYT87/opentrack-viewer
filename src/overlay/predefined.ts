@@ -1,10 +1,14 @@
 import type { UnitSystem } from '../domain/units';
-import { newCanvasComponent, newSplitsComponent, newZonesComponent, canvasTemplate, type CanvasElementKey } from './customCanvas';
-import { METRIC_MISSING, NO_ROUTE, ELEVATION_MISSING, SPLITS_MISSING } from './missingData';
+import { emHeight, newCanvasComponent, newDialComponent, newSplitsComponent, newZonesComponent, canvasTemplate, type CanvasElementKey } from './customCanvas';
+import { freshComponentId } from './staticImage';
+import { activityRange } from './dial';
+import { DEFAULT_SHIFT_COLOR } from './motorsport';
+import { DEFAULT_ROUTE_INSET } from './routeInset';
+import { METRIC_MISSING, NO_ROUTE, ELEVATION_MISSING, SPLITS_MISSING, LAPS_MISSING, SECTORS_MISSING } from './missingData';
 import { splitsUnavailableReason } from './splits';
 import { OVERLAY_PRESETS, type OverlayPresetId } from './presets';
-import { SMOOTHING_LIMITS, canSmooth, type OverlayTimeline } from './timeline';
-import { normalizeRect, type OverlayComponent, type OverlayTemplate } from './template';
+import { ID_LAPS, ID_LAP_SECTORS, SMOOTHING_LIMITS, canSmooth, type OverlayMetricKey, type OverlayTimeline } from './timeline';
+import { normalizeRect, type OverlayComponent, type OverlayRect, type OverlayTemplate } from './template';
 
 /**
  * AV-1016 (TD-084). The registry of predefined components: ready-made figures,
@@ -21,14 +25,18 @@ import { normalizeRect, type OverlayComponent, type OverlayTemplate } from './te
  * lowest and highest elevation, a stopwatch and a clock) with AV-1025 (TD-094).
  */
 
-export type PredefinedSport = 'cycling' | 'running' | 'any';
+export type PredefinedSport = 'cycling' | 'running' | 'motorsport' | 'any';
 
 export interface PredefinedEntry {
   /** Stable, `sport.name`: what the add list and a test refer to. */
   id: string;
   name: string;
   sport: PredefinedSport;
-  /** Data source ids the activity must have: `metric:power`, `route`, or `splits` (laps with start times, or a distance). Empty needs nothing. */
+  /**
+   * Data source ids the activity must have: `metric:power`, `route`, `splits` (laps with start times, or a distance), or
+   * (AV-1304) `laps` and `lapSectors`; one that names several with a bar, `metric:a|metric:b`, needs any of them.
+   * Empty needs nothing.
+   */
   needs: string[];
   /** Why the entry is offered disabled, in the Add list's own wording. */
   missing: string;
@@ -46,7 +54,11 @@ export interface PredefinedEntry {
 export function predefinedAvailability(entry: PredefinedEntry, timeline: OverlayTimeline): boolean {
   if (timeline.unavailable) return false;
   return entry.needs.every((need) =>
-    need === 'route' ? timeline.hasRoute : need === 'splits' ? splitsUnavailableReason(false, timeline.splitSources) === undefined : timeline.available.has(need),
+    need === 'route'
+      ? timeline.hasRoute
+      : need === 'splits'
+        ? splitsUnavailableReason(false, timeline.splitSources) === undefined
+        : need.split('|').some((id) => timeline.available.has(id)),
   );
 }
 
@@ -95,6 +107,77 @@ const plain =
 /** AV-1036 (TD-108). The predefined profile marks the climbs; the plain one from the Add list does not. */
 const profileWithClimbs: Build = (template, size, timeline, units) => [{ ...newCanvasComponent(template, 'elevationProfile', size, timeline, units), elevationProfile: { climbs: true } }];
 
+/**
+ * AV-1304 (TD-112). The tachometer: a dial of engine RPM over the activity's own range, with a red zone from 95 % of the
+ * highest RPM it reached and a shift light at 90 % of it, both to the nearest hundred.
+ */
+const tachometer: Build = (template, size, timeline, units) => {
+  const dial = newDialComponent(template, 'engineRpm', size, timeline, units);
+  dial.display = { label: 'RPM' };
+  const reached = timeline.rangeOf?.({ kind: 'metric', metric: 'engineRpm' })?.max;
+  if (reached !== undefined && reached > 0) {
+    const hundred = (share: number) => Math.round((reached * share) / 100) * 100;
+    dial.dial = { ...dial.dial!, redFrom: hundred(0.95), shiftLight: { at: hundred(0.9), color: DEFAULT_SHIFT_COLOR } };
+  }
+  return [dial];
+};
+
+/** A pedal: a bar standing up that fills from the bottom, with its value, in the pedal's colour. */
+const pedalBar =
+  (name: string, colour: string, pedal: 'throttle' | 'brake'): Build =>
+  (template, size, timeline, units) => {
+    // The brake reads its pressure where the logger has one, else its switch (off is the bottom, on the top).
+    const metric: OverlayMetricKey = pedal === 'throttle' ? 'throttle' : timeline.available.has('metric:brakePressure') ? 'brakePressure' : 'brakeSwitch';
+    const dataSource = { kind: 'metric' as const, metric };
+    const range = metric === 'brakeSwitch' ? { min: 0, max: 1 } : (activityRange(timeline, dataSource, units) ?? { min: 0, max: 100 });
+    return [
+      {
+        id: freshComponentId(template, `${name.toLowerCase()}-bar`),
+        type: 'gauge',
+        visible: true,
+        unitMode: 'auto',
+        style: { accentColor: colour },
+        rect: normalizeRect({ x: 0.04, y: 0.04, width: 0.092, height: emHeight(7.5, size) }),
+        source: dataSource,
+        range: metric === 'throttle' ? { min: 0, max: 100 } : range,
+        display: { label: name },
+        bar: { orientation: 'vertical', showValue: true },
+      },
+    ];
+  };
+
+/** The gear as a large letter or number, centred. */
+const gear: Build = (template, size, timeline, units) => {
+  const component = newCanvasComponent(template, 'metric:gear', size, timeline, units);
+  return [{ ...component, rect: normalizeRect({ x: 0.04, y: 0.04, width: 0.143, height: emHeight(5.8, size) }), figure: { valueScale: 3.2, align: 'center' } }];
+};
+
+/** The track map: the route inset with the timing lines marked. */
+const trackMap: Build = (template, size, timeline, units) => {
+  const inset = newCanvasComponent(template, 'route', size, timeline, units);
+  return [{ ...inset, routeInset: { ...DEFAULT_ROUTE_INSET, gates: true } }];
+};
+
+/**
+ * AV-1305 (TD-113). Lap comparison: the delta bar over the track map, the map with the timing lines marked and the ghost of
+ * the best lap on. Two components, the delta bar first (the one selected after adding), each as the Add list would make it.
+ */
+const lapComparison: Build = (template, size, timeline, units) => {
+  const [delta] = plain('lapDelta')(template, size, timeline, units);
+  const [map] = trackMap(canvasTemplate([...template.components, delta!]), size, timeline, units);
+  const aspect = size.width / size.height;
+  // A square 30 % of the frame's height (or of its width, in portrait), a gap below the delta bar on the same margin.
+  const width = Math.min(0.3, 0.3 / aspect);
+  const below = delta!.rect.y + delta!.rect.height + 0.02;
+  map!.rect =
+    below + width * aspect <= 1
+      ? normalizeRect({ ...map!.rect, x: delta!.rect.x, y: below, width, height: width * aspect })
+      : // A strip has no room under it: the map goes beside the bar, the height of the frame less its margins.
+        normalizeRect({ ...map!.rect, x: delta!.rect.x + delta!.rect.width + 0.012, y: delta!.rect.y, width: (1 - 2 * delta!.rect.y) / aspect, height: 1 - 2 * delta!.rect.y });
+  map!.routeInset = { ...map!.routeInset!, ghost: true };
+  return [delta!, map!];
+};
+
 export const PREDEFINED_ENTRIES: readonly PredefinedEntry[] = [
   // Cycling
   { id: 'cycling.speed', name: 'Speed', sport: 'cycling', needs: ['metric:speed'], missing: METRIC_MISSING.speed, build: figure('metric:speed', { smoothing: 2 }) },
@@ -123,6 +206,18 @@ export const PREDEFINED_ENTRIES: readonly PredefinedEntry[] = [
   { id: 'running.splits', name: 'Splits', sport: 'running', needs: ['splits'], missing: SPLITS_MISSING, build: splits('pace') },
   { id: 'running.average-pace', name: 'Average pace so far', sport: 'running', needs: ['metric:averagePace'], missing: METRIC_MISSING.averagePace, build: plain('metric:averagePace') },
   { id: 'running.distance-total', name: 'Distance of the total', sport: 'running', needs: ['metric:distance'], missing: METRIC_MISSING.distance, build: figure('metric:distance', { ofTotal: true }) },
+  // AV-1304 (TD-112). Motorsport: the logger's channels and the laps, as a video of a session shows them.
+  { id: 'motorsport.tachometer', name: 'Tachometer', sport: 'motorsport', needs: ['metric:engineRpm'], missing: METRIC_MISSING.engineRpm, build: tachometer },
+  { id: 'motorsport.gear', name: 'Gear', sport: 'motorsport', needs: ['metric:gear'], missing: METRIC_MISSING.gear, build: gear },
+  { id: 'motorsport.throttle', name: 'Throttle bar', sport: 'motorsport', needs: ['metric:throttle'], missing: METRIC_MISSING.throttle, build: pedalBar('Throttle', '#22c55e', 'throttle') },
+  { id: 'motorsport.brake', name: 'Brake bar', sport: 'motorsport', needs: ['metric:brakePressure|metric:brakeSwitch'], missing: 'This activity has no brake pressure or brake switch.', build: pedalBar('Brake', '#ef4444', 'brake') },
+  { id: 'motorsport.steering', name: 'Steering wheel', sport: 'motorsport', needs: ['metric:steering'], missing: METRIC_MISSING.steering, build: plain('steering') },
+  { id: 'motorsport.g-force', name: 'G-force plot', sport: 'motorsport', needs: ['metric:lateralG', 'metric:longitudinalG'], missing: METRIC_MISSING.lateralG, build: plain('gForce') },
+  { id: 'motorsport.lap-timer', name: 'Lap timer', sport: 'motorsport', needs: [ID_LAPS], missing: LAPS_MISSING, build: plain('lapTimer') },
+  { id: 'motorsport.sector-times', name: 'Sector times', sport: 'motorsport', needs: [ID_LAPS, ID_LAP_SECTORS], missing: SECTORS_MISSING, build: plain('sectorTimes') },
+  { id: 'motorsport.delta', name: 'Delta bar', sport: 'motorsport', needs: [ID_LAPS], missing: LAPS_MISSING, build: plain('lapDelta') },
+  { id: 'motorsport.lap-comparison', name: 'Lap comparison', sport: 'motorsport', needs: [ID_LAPS, 'route'], missing: LAPS_MISSING, build: lapComparison },
+  { id: 'motorsport.track-map', name: 'Track map', sport: 'motorsport', needs: ['route'], missing: NO_ROUTE, build: trackMap },
   // Any sport
   { id: 'any.speed-chart', name: 'Speed against time', sport: 'any', needs: ['metric:speed'], missing: METRIC_MISSING.speed, build: plain('chart:speed') },
   { id: 'any.heart-rate-chart', name: 'Heart rate against time', sport: 'any', needs: ['metric:heartRate'], missing: METRIC_MISSING.heartRate, build: plain('chart:heartRate') },
@@ -144,12 +239,13 @@ export const PREDEFINED_ENTRIES: readonly PredefinedEntry[] = [
 // Starting layouts
 
 /** What the canvas's Start from can lay out: a built-in template, or a sport. */
-export type StartLayoutId = OverlayPresetId | 'cycling' | 'running';
+export type StartLayoutId = OverlayPresetId | 'cycling' | 'running' | 'motorsport';
 
 export const START_LAYOUTS: readonly { id: StartLayoutId; name: string }[] = [
   ...OVERLAY_PRESETS.map(({ id, name }) => ({ id, name })),
   { id: 'cycling', name: 'Cycling' },
   { id: 'running', name: 'Running' },
+  { id: 'motorsport', name: 'Motorsport' },
 ];
 
 /** Which entries make a sport's layout, in reading order; the first of a pair that the activity can supply is taken. */
@@ -246,5 +342,102 @@ export function componentsFromSportLayout(
       x += item.rect.width + GAP;
     }
   });
+  return built;
+}
+
+/**
+ * AV-1304 (TD-112). The motorsport starting layout, from the registry's entries, each in a place of its own: an entry the
+ * activity cannot supply leaves its place empty and the rest stay put, so a layout is the same picture with
+ * pieces missing, never one that rearranges. Everything is inside the frame and nothing overlaps (a test lays it out for
+ * both shapes with every subset of what the activity can supply).
+ *
+ * Landscape (or square): the track map top-right, the lap timer over the delta bar top-left, the tachometer and the gear
+ * bottom-left, the G plot and the two pedal bars bottom-right. Portrait: the lap timer and the delta bar side by
+ * side across the top, the track map under them, and the tachometer, the gear, the G plot and the pedal bars in a
+ * row in the lower third. A strip wider than 5:2 is one row. The steering wheel and the sector times are left to the Add list.
+ */
+export function componentsFromMotorsportLayout(
+  timeline: OverlayTimeline,
+  size: { width: number; height: number },
+  units: UnitSystem = 'metric',
+): OverlayComponent[] {
+  const aspect = size.width / size.height;
+  const landscape = aspect >= 1;
+  const built: OverlayComponent[] = [];
+  const make = (id: string): OverlayComponent | undefined => {
+    const entry = predefinedEntry(id);
+    if (!entry || !predefinedAvailability(entry, timeline)) return undefined;
+    const [component] = entry.build(canvasTemplate(built), size, timeline, units);
+    if (component) built.push(component);
+    return component;
+  };
+  const map = make('motorsport.track-map');
+  const timer = make('motorsport.lap-timer');
+  const delta = make('motorsport.delta');
+  const tach = make('motorsport.tachometer');
+  const gear = make('motorsport.gear');
+  const gForce = make('motorsport.g-force');
+  const throttle = make('motorsport.throttle');
+  const brake = make('motorsport.brake');
+
+  // Margins and gaps are the same in pixels on every side (shares of the width, and of the height by the aspect).
+  const mx = landscape ? 0.05 / aspect : 0.04;
+  const my = mx * aspect;
+  const gx = 0.012;
+  const gy = gx * aspect;
+  const place = (component: OverlayComponent | undefined, rect: Partial<OverlayRect> & { x: number; y: number }) => {
+    if (component) component.rect = normalizeRect({ ...component.rect, ...rect });
+  };
+  /** A square of `side` frame heights (landscape) or widths (portrait): width and height shares. */
+  const square = (side: number) => (landscape ? { width: side / aspect, height: side } : { width: side, height: side * aspect });
+
+  if (aspect > 2.5) {
+    // A strip (the canvas allows 25.6:1): one row, left to right, the pieces as wide as they were built, the height of the frame.
+    const top = Math.min(my, 0.1);
+    const row = [timer, delta, tach, gear, gForce, throttle, brake, map].filter((item): item is OverlayComponent => item !== undefined);
+    // Narrowed together where they would not fit the width.
+    const fit = Math.min(1, (1 - 2 * mx - gx * Math.max(0, row.length - 1)) / Math.max(1e-9, row.reduce((sum, item) => sum + item.rect.width, 0)));
+    let x = mx;
+    for (const item of row) {
+      item.rect = normalizeRect({ ...item.rect, x, y: top, width: item.rect.width * fit, height: 1 - 2 * top });
+      x += item.rect.width + gx;
+    }
+  } else if (landscape) {
+    const bottom = (component: OverlayComponent | undefined, height = component?.rect.height ?? 0) => 1 - my - height;
+    const mapSide = square(0.34);
+    place(map, { ...mapSide, x: 1 - mx - mapSide.width, y: my });
+    place(timer, { x: mx, y: my, width: 0.2 });
+    place(delta, { x: mx, y: my + (timer?.rect.height ?? 0) + (timer ? gy : 0), width: 0.2 });
+    // Squarer than 16:10 the round pieces shrink with the width, so the tachometer, the gear and the G plot still sit side by side.
+    const shrink = Math.min(1, aspect / 1.6);
+    const tachSide = square(0.36 * shrink);
+    place(tach, { ...tachSide, x: mx, y: bottom(tach, tachSide.height) });
+    place(gear, { x: mx + tachSide.width + gx, y: bottom(gear) });
+    const barHeight = 0.3;
+    const barWidth = brake?.rect.width ?? throttle?.rect.width ?? 0;
+    place(brake, { x: 1 - mx - barWidth, y: bottom(brake, barHeight), height: barHeight });
+    place(throttle, { x: 1 - mx - 2 * barWidth - gx, y: bottom(throttle, barHeight), height: barHeight });
+    const gSide = square(0.3 * shrink);
+    place(gForce, { ...gSide, x: 1 - mx - 2 * barWidth - 2 * gx - gSide.width, y: bottom(gForce, gSide.height) });
+  } else {
+    const half = (1 - 2 * mx - gx) / 2;
+    place(timer, { x: mx, y: my, width: half });
+    place(delta, { x: mx + half + gx, y: my, width: half });
+    const rowHeight = Math.max(timer?.rect.height ?? 0, delta?.rect.height ?? 0);
+    // No taller than 45 % of the frame, so a squarer portrait frame (4:5) leaves room for the lower third.
+    const mapWidth = Math.min(0.8, 0.45 / aspect);
+    place(map, { x: (1 - mapWidth) / 2, y: my + rowHeight + gy, width: mapWidth, height: mapWidth * aspect });
+    // The lower third: one row, bottom aligned, left to right.
+    const bottom = (component: OverlayComponent | undefined, height = component?.rect.height ?? 0) => 1 - my - height;
+    const tachSide = square(0.3);
+    place(tach, { ...tachSide, x: mx, y: bottom(tach, tachSide.height) });
+    place(gear, { x: mx + tachSide.width + gx, y: bottom(gear) });
+    const gSide = square(0.22);
+    const barHeight = square(0.2).height;
+    const barWidth = brake?.rect.width ?? throttle?.rect.width ?? 0;
+    place(brake, { x: 1 - mx - barWidth, y: bottom(brake, barHeight), height: barHeight });
+    place(throttle, { x: 1 - mx - 2 * barWidth - gx, y: bottom(throttle, barHeight), height: barHeight });
+    place(gForce, { ...gSide, x: 1 - mx - 2 * barWidth - 2 * gx - gSide.width, y: bottom(gForce, gSide.height) });
+  }
   return built;
 }

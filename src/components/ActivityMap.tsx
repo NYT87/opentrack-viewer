@@ -4,6 +4,7 @@ import {
   NavigationControl,
   ScaleControl,
   setWorkerUrl,
+  type ExpressionSpecification,
   type GeoJSONSource,
   type LngLatBoundsLike,
   type MapMouseEvent,
@@ -26,6 +27,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection, LineString, Point } from 'geojson';
 import type { LatLon } from '../domain/laps/gates';
+import { COMPARED_COLOR, REFERENCE_COLOR } from './lapComparisonColors';
 import type { RouteGeometry, RouteLineProperties } from '../domain/geojson';
 
 setWorkerUrl(maplibreWorkerUrl);
@@ -44,6 +46,13 @@ const ENDS_SOURCE = 'activity-ends';
 const ENDS_LAYER = 'activity-ends-point';
 const LAP_SOURCE = 'activity-lap';
 const LAP_LAYER = 'activity-lap-line';
+// AV-1305 (TD-113). The two laps of a comparison, and a marker on each at the charts' cursor.
+const COMPARE_SOURCE = 'activity-compare';
+const COMPARE_CASING_LAYER = 'activity-compare-casing';
+const COMPARE_LAYER = 'activity-compare-line';
+const COMPARE_MARKER_SOURCE = 'activity-compare-marker';
+const COMPARE_MARKER_LAYER = 'activity-compare-marker-dot';
+const EMPTY_COMPARE: FeatureCollection = { type: 'FeatureCollection', features: [] };
 const EDIT_POINT_SOURCE = 'draft-points';
 const EDIT_POINT_LAYER = 'draft-point';
 const TIMING_SOURCE = 'timing-lines';
@@ -206,6 +215,12 @@ export interface ActivityMapProps {
   onMapClick?: (place: { lat: number; lon: number }) => void;
   /** AV-1303. Timing lines drawn over the route. */
   timingLines?: TimingLineCollection;
+  /**
+   * AV-1305 (TD-113). The two laps of a comparison, each feature with `role` `reference` or `compared`, and the
+   * marker of each at the cursor (the same roles). Drawn over the route in the two comparison colours.
+   */
+  comparisonLines?: FeatureCollection;
+  comparisonMarkers?: FeatureCollection;
   /** AV-1303. True while a line is being drawn: the cursor is a crosshair. */
   drawing?: boolean;
   /** AV-1303. Where the map's centre is, when the camera stops, for placing a line's end with the keyboard. */
@@ -265,6 +280,8 @@ export function ActivityMap({
   onPointClick,
   onMapClick,
   timingLines,
+  comparisonLines,
+  comparisonMarkers,
   drawing,
   onCenterChange,
   fitKey,
@@ -284,6 +301,8 @@ export function ActivityMap({
   const markerRef = useRef(marker);
   const editPointsRef = useRef(editPoints);
   const timingLinesRef = useRef(timingLines);
+  const comparisonLinesRef = useRef(comparisonLines);
+  const comparisonMarkersRef = useRef(comparisonMarkers);
   const unitsRef = useRef(units);
   const scaleRef = useRef<ScaleControl | null>(null);
   // Ends are the viewer's; Route Builder's handles already mark every point.
@@ -305,9 +324,11 @@ export function ActivityMap({
     markerRef.current = marker;
     editPointsRef.current = editPoints;
     timingLinesRef.current = timingLines;
+    comparisonLinesRef.current = comparisonLines;
+    comparisonMarkersRef.current = comparisonMarkers;
     endsRef.current = ends;
     unitsRef.current = units;
-  }, [route, focusRoute, lapRoute, marker, editPoints, timingLines, ends, units]);
+  }, [route, focusRoute, lapRoute, marker, editPoints, timingLines, comparisonLines, comparisonMarkers, ends, units]);
 
   // The scale follows the unit setting.
   useEffect(() => {
@@ -461,6 +482,37 @@ export function ActivityMap({
           // not the selection's violet, so a highlighted lap inside a focused
           // section still reads as one (DESIGN.md).
           paint: { 'line-color': '#ffd166', 'line-width': 4.5 },
+        });
+      }
+      if (!map.getSource(COMPARE_SOURCE)) {
+        const byRole = (reference: string, compared: string): ExpressionSpecification => ['match', ['get', 'role'], 'reference', reference, compared];
+        map.addSource(COMPARE_SOURCE, { type: 'geojson', data: comparisonLinesRef.current ?? EMPTY_COMPARE });
+        // A light casing under both laps so a blue and a vermillion line read on any basemap; the legend names them.
+        map.addLayer({
+          id: COMPARE_CASING_LAYER,
+          type: 'line',
+          source: COMPARE_SOURCE,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#e6edf3', 'line-width': 8, 'line-opacity': 0.9 },
+        });
+        map.addLayer({
+          id: COMPARE_LAYER,
+          type: 'line',
+          source: COMPARE_SOURCE,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': byRole(REFERENCE_COLOR, COMPARED_COLOR), 'line-width': 4.5 },
+        });
+        map.addSource(COMPARE_MARKER_SOURCE, { type: 'geojson', data: comparisonMarkersRef.current ?? EMPTY_COMPARE });
+        map.addLayer({
+          id: COMPARE_MARKER_LAYER,
+          type: 'circle',
+          source: COMPARE_MARKER_SOURCE,
+          paint: {
+            'circle-radius': 7,
+            'circle-color': byRole(REFERENCE_COLOR, COMPARED_COLOR),
+            'circle-stroke-color': '#ffffff',
+            'circle-stroke-width': 2.5,
+          },
         });
       }
       if (!map.getSource(EDIT_POINT_SOURCE)) {
@@ -653,6 +705,22 @@ export function ActivityMap({
       (source as GeoJSONSource).setData(editPoints ?? EMPTY_POINTS);
     }
   }, [editPoints, isStyleReady]);
+
+  // AV-1305. Data only, like the lap: a comparison never moves the camera.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isStyleReady) return;
+    const lines = map.getSource(COMPARE_SOURCE);
+    if (lines && 'setData' in lines) (lines as GeoJSONSource).setData(comparisonLines ?? EMPTY_COMPARE);
+  }, [comparisonLines, isStyleReady]);
+
+  // Apart from the lines, so a cursor move does not re-upload them.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isStyleReady) return;
+    const markers = map.getSource(COMPARE_MARKER_SOURCE);
+    if (markers && 'setData' in markers) (markers as GeoJSONSource).setData(comparisonMarkers ?? EMPTY_COMPARE);
+  }, [comparisonMarkers, isStyleReady]);
 
   useEffect(() => {
     const map = mapRef.current;

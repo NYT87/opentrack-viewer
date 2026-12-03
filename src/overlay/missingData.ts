@@ -56,3 +56,9 @@ export const METRIC_MISSING: Record<OverlayMetricKey, string> = {
 
 /** AV-1021. Why an activity cannot be split, for a predefined entry that needs splits: the file's laps with start times, or a distance. */
 export const SPLITS_MISSING = 'This activity has no distance, and no laps with start times, to split by.';
+
+/** AV-1304 (TD-112). Why an activity has no laps to show: the file states none, and no timing lines cross the route. */
+export const LAPS_MISSING = 'No laps: the file states none, and no timing lines cross the route. Draw a start/finish line in the viewer\'s Lap timing.';
+
+/** AV-1304. Why the sector times have nothing: no laps are timed, or they are timed by no sector lines. */
+export const SECTORS_MISSING = 'No sector times: they need laps timed with sector lines. Draw them in the viewer\'s Lap timing.';

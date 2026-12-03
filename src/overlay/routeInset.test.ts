@@ -90,6 +90,8 @@ describe('the route inset’s settings (AV-1023, TD-092)', () => {
       { ahead: 'hidden' as const },
       { lineColor: '#ff0000' },
       { lineWidth: 0.05 },
+      { gates: true },
+      { ghost: true },
       { map: { provider: 'openfreemap' as const, style: 'liberty' } },
     ]) {
       expect(isPlainInset({ ...DEFAULT_ROUTE_INSET, ...patch })).toBe(false);
@@ -138,5 +140,12 @@ describe('the setting in a template file (AV-1023)', () => {
     expect(MAX_MAP_INSETS).toBe(2);
     expect(parsed.template.components.map((c) => c.routeInset?.map.provider)).toEqual(['openfreemap', 'openfreemap', 'none']);
     expect(parsed.warnings.join(' ')).toContain('at most 2 maps');
+  });
+});
+
+describe('the ghost of the best lap in a template file (AV-1305, TD-113)', () => {
+  it('reads only a true ghost, and writes none when it is off', () => {
+    expect(parseRouteInsetSetting({ ...DEFAULT_ROUTE_INSET, ghost: true }).ghost).toBe(true);
+    for (const ghost of [false, 'yes', 1, null]) expect(parseRouteInsetSetting({ ...DEFAULT_ROUTE_INSET, ghost })).not.toHaveProperty('ghost');
   });
 });

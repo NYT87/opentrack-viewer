@@ -4,6 +4,8 @@ import { DEFAULT_ROUTE_INSET, OPENFREEMAP_CREDIT, parseRouteInsetSetting, type O
 import { DEFAULT_OVERLAY_STYLE, OVERLAY_TEMPLATE_VERSION, type OverlayComponent, type OverlayTemplate } from '../template';
 import { buildOverlayTimeline } from '../timeline';
 import { createOverlayRenderer, type OverlayContext2D } from './drawOverlay';
+import { MOTORSPORT_LINES, motorsportRun } from '../../test/helpers/lapRoute';
+import type { OverlayLapSource } from '../laps';
 
 /**
  * AV-1023 (TD-092). What the renderer draws for a route inset that follows, is round, has a trail,
@@ -294,5 +296,78 @@ describe('a route inset under the privacy trim (AV-1022, TD-091)', () => {
     const { ctx, calls } = recorder();
     renderer.drawFrame(ctx, 20);
     expect(calls.some((call) => call.op === 'stroke')).toBe(true);
+  });
+});
+
+describe('a route inset that marks the timing lines (AV-1304, TD-112)', () => {
+  const ride = motorsportRun();
+  const span = (ride.points.at(-1)!.time!.getTime() - ride.points[0]!.time!.getTime()) / 1000;
+  const lines: OverlayLapSource = { kind: 'lines', lines: { ...MOTORSPORT_LINES } };
+  const frameOf = (setting: object, options: { laps?: OverlayLapSource; trim?: OverlayTemplate['privacyTrim'] } = {}) => {
+    const timeline = buildOverlayTimeline(ride, { video: { durationSeconds: span }, laps: options.laps });
+    const template = templateOf(insetComponent(parsed(setting)), options.trim);
+    const rec = recorder();
+    createOverlayRenderer({ template, timeline, activity: ride, units: 'metric', ...T }).drawFrame(rec.ctx, span / 2);
+    return strokes(rec.calls);
+  };
+  // What only a timing line draws: a sector's faded stroke, and the start's black under its white.
+  const marks = (setting: object, options: Parameters<typeof frameOf>[1]) => {
+    const list = frameOf(setting, options);
+    return { sectors: list.filter((each) => each.alpha === 0.55).length, starts: list.filter((each) => each.stroke === '#000000').length };
+  };
+
+  it('draws the start line across the route in white over black, and each sector line fainter, only when asked', () => {
+    expect(marks({ gates: true }, { laps: lines })).toEqual({ sectors: 1, starts: 1 });
+    expect(marks({}, { laps: lines })).toEqual({ sectors: 0, starts: 0 });
+  });
+
+  it('marks nothing for the file’s laps, a run with no laps or a privacy trim, which cuts the drawing', () => {
+    const none = { sectors: 0, starts: 0 };
+    expect(marks({ gates: true }, { laps: { kind: 'file' } })).toEqual(none);
+    expect(marks({ gates: true }, {})).toEqual(none);
+    expect(marks({ gates: true }, { laps: lines, trim: { start: 0.1, end: 0 } })).toEqual(none);
+  });
+});
+
+describe('a route inset with the ghost of the best lap (AV-1305, TD-113)', () => {
+  // Lap 2 is driven 20 m north of lap 1's line, so the ghost (where lap 1 was at this distance) is off the car.
+  const base = motorsportRun();
+  const lapTwoFrom = base.points[0]!.time!.getTime() + 35_000;
+  const ride = {
+    ...base,
+    points: base.points.map((point) => (point.time!.getTime() >= lapTwoFrom ? { ...point, lat: point.lat! + 20 / 111_320 } : point)),
+  };
+  const span = (ride.points.at(-1)!.time!.getTime() - ride.points[0]!.time!.getTime()) / 1000;
+  const lines: OverlayLapSource = { kind: 'lines', lines: { ...MOTORSPORT_LINES } };
+  const rings = (setting: object, options: { seconds: number; laps?: OverlayLapSource; trim?: OverlayTemplate['privacyTrim'] }) => {
+    const timeline = buildOverlayTimeline(ride, { video: { durationSeconds: span }, laps: options.laps });
+    const rec = recorder();
+    createOverlayRenderer({ template: templateOf(insetComponent(parsed(setting)), options.trim), timeline, activity: ride, units: 'metric', ...T }).drawFrame(rec.ctx, options.seconds);
+    // The ghost is an arc that is stroked and never filled; the car is the arc that is filled.
+    const arcs = rec.calls.filter((call) => call.op === 'arc');
+    const car = rec.calls.filter((call) => call.op === 'fill').length;
+    const ghosts = rec.calls.flatMap((call, k) => (call.op === 'arc' && rec.calls[k + 1]?.op === 'stroke' && rec.calls[k + 1]!.stroke === '#000000' ? [call] : []));
+    return { arcs, ghosts, car };
+  };
+
+  it('draws a hollow ring at the best lap’s place for this distance, apart from the car, only when asked', () => {
+    const second = 45;
+    const on = rings({ ghost: true }, { seconds: second, laps: lines });
+    expect(on.ghosts).toHaveLength(1);
+    const off = rings({}, { seconds: second, laps: lines });
+    expect(off.ghosts).toHaveLength(0);
+    // The car's marker is the same arc with or without; the ring is one more, and lies south of it (lap 2 is 20 m north).
+    expect(on.arcs.length).toBe(off.arcs.length + 1);
+    const car = off.arcs.at(-1)!.args as number[];
+    const ring = on.ghosts[0]!.args as number[];
+    expect(ring[1]! - car[1]!).toBeGreaterThan(1);
+    expect(Math.abs(ring[0]! - car[0]!)).toBeLessThan(ring[1]! - car[1]!);
+  });
+
+  it('draws none on the first timed lap, for the file’s laps, with no laps or under a privacy trim', () => {
+    expect(rings({ ghost: true }, { seconds: 20, laps: lines }).ghosts).toHaveLength(0);
+    expect(rings({ ghost: true }, { seconds: 45, laps: { kind: 'file' } }).ghosts).toHaveLength(0);
+    expect(rings({ ghost: true }, { seconds: 45 }).ghosts).toHaveLength(0);
+    expect(rings({ ghost: true }, { seconds: 45, laps: lines, trim: { start: 0.1, end: 0 } }).ghosts).toHaveLength(0);
   });
 });

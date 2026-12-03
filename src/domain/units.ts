@@ -206,6 +206,24 @@ export function formatG(g: number | undefined): string {
   return `${rounded > 0 ? '+' : rounded < 0 ? '-' : ''}${Math.abs(rounded).toFixed(1)} g`;
 }
 
+/** AV-1303. M:SS.mmm, or H:MM:SS.mmm: a lap time to the millisecond (the viewer's lap list and the overlay's lap timer). */
+export function formatLapTime(seconds: number | undefined): string {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return MISSING;
+  const total = Math.round(seconds * 1000);
+  const hours = Math.floor(total / 3_600_000);
+  const minutes = Math.floor((total % 3_600_000) / 60_000);
+  const rest = (total % 60_000) / 1000;
+  const secs = rest.toFixed(3).padStart(6, '0');
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${secs}` : `${minutes}:${secs}`;
+}
+
+/** AV-1304. A gap to the best lap with its sign said, to the hundredth: "+0.42", "−0.42" (a true minus), "0.00". */
+export function formatLapDelta(seconds: number | undefined): string {
+  if (!Number.isFinite(seconds)) return MISSING;
+  const rounded = Math.round((seconds as number) * 100) / 100;
+  return `${rounded > 0 ? '+' : rounded < 0 ? '\u2212' : ''}${Math.abs(rounded).toFixed(2)}`;
+}
+
 export function formatFileSize(bytes: number | undefined): string {
   if (!Number.isFinite(bytes)) return MISSING;
   const value = bytes as number;
@@ -214,4 +232,10 @@ export function formatFileSize(bytes: number | undefined): string {
   // Videos are the one input that reaches gigabytes (AV-1002).
   if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
   return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/** "+0.42 s" or "-0.42 s", the sign always said (AV-1303). */
+export function formatGap(seconds: number): string {
+  const rounded = Math.round(seconds * 100) / 100;
+  return `${rounded > 0 ? '+' : rounded < 0 ? '-' : '±'}${Math.abs(rounded).toFixed(2)} s`;
 }

@@ -46,6 +46,20 @@ import { readPrivacyTrim, type PrivacyTrim } from './privacyTrim';
 import { DEFAULT_DIAL, DIAL_LIMITS, activityRange, rangeFraction } from './dial';
 import { DEFAULT_GRADIENT, GRADIENT_BAND_LIMITS, GRADIENT_FROM_LIMITS } from './gradient';
 import { DEFAULT_COMPASS } from './compass';
+import {
+  DEFAULT_BAR,
+  DEFAULT_G_FORCE,
+  DEFAULT_LAP_DELTA,
+  DEFAULT_LAP_TIMER,
+  DEFAULT_SECTOR_TIMES,
+  DEFAULT_SHIFT_COLOR,
+  DEFAULT_STEERING,
+  G_FORCE_LIMITS,
+  G_TRAIL_STEP_SECONDS,
+  LAP_DELTA_LIMITS,
+} from './motorsport';
+import type { OverlayLapMoment } from './laps';
+import { LAPS_MISSING, SECTORS_MISSING } from './missingData';
 import { MAX_MAP_INSETS, parseRouteInsetSetting, type OverlayRouteInsetSetting } from './routeInset';
 import { parseVisibility, type OverlayVisibility } from './visibility';
 import { IMAGE_FITS, imageSrcProblem, type ImageFit, type OverlayImageSetting } from './imageSetting';
@@ -62,6 +76,8 @@ import {
   SMOOTHING_LIMITS,
   canSmooth,
   dataSourceId,
+  ID_LAPS,
+  ID_LAP_SECTORS,
   smoothedValueAt,
   type OverlayDataSource,
   type OverlayMetricKey,
@@ -110,7 +126,17 @@ export type OverlayComponentType =
   /** AV-1021. The split under way and the ones that finished: the file's laps, or every kilometre or mile. */
   | 'splits'
   /** AV-1030 (TD-102). The reader's own picture, embedded in the layout as a data URL. */
-  | 'image';
+  | 'image'
+  /** AV-1304 (TD-112). A wheel turned by the steering angle. */
+  | 'steering'
+  /** AV-1304. A friction circle: lateral against longitudinal G, with a fading trail. */
+  | 'gForce'
+  /** AV-1304. The current lap's number and running time, the last lap and the best so far. */
+  | 'lapTimer'
+  /** AV-1304. The current lap's sectors as they finish, each against the best of that sector so far. */
+  | 'sectorTimes'
+  /** AV-1304. The predictive gap to the best lap so far, as a bar from the centre. */
+  | 'lapDelta';
 
 export const OVERLAY_COMPONENT_TYPES: readonly OverlayComponentType[] = [
   'text',
@@ -130,6 +156,11 @@ export const OVERLAY_COMPONENT_TYPES: readonly OverlayComponentType[] = [
   'compass',
   'splits',
   'image',
+  'steering',
+  'gForce',
+  'lapTimer',
+  'sectorTimes',
+  'lapDelta',
 ];
 
 /** AV-1011. What a shape is. */
@@ -242,6 +273,59 @@ export interface OverlayDialSetting {
   trackColor: string;
   fillColor: string;
   needleColor: string;
+  /** AV-1304 (TD-112). A red zone from this value to the end of the range, in the source's stored unit; absent is none. */
+  redFrom?: number;
+  /** AV-1304. A lamp that lights from `at` (the stored unit) in `color`; absent is none. */
+  shiftLight?: OverlayShiftLight;
+}
+
+/** AV-1304 (TD-112). A shift light: the value it lights at and its colour (`#rrggbb`). */
+export interface OverlayShiftLight {
+  at: number;
+  color: string;
+}
+
+/**
+ * AV-1304 (TD-112). A bar gauge's way up and whether it writes its value. Absent is the horizontal bar with the
+ * value that every gauge was.
+ */
+export interface OverlayBarSetting {
+  orientation: 'horizontal' | 'vertical';
+  showValue: boolean;
+}
+
+/** AV-1304. The wheel's colour, and whether it writes the angle. */
+export interface OverlaySteeringSetting {
+  wheelColor: string;
+  angle: boolean;
+}
+
+/** AV-1304. The G plot: its range in g (1 to 5), the trail's length in seconds (0 to 10), and the colours of the rings and of the point and trail. */
+export interface OverlayGForceSetting {
+  range: number;
+  trailSeconds: number;
+  ringColor: string;
+  pointColor: string;
+}
+
+/** AV-1304. What the lap timer shows besides the current lap. */
+export interface OverlayLapTimerSetting {
+  showLast: boolean;
+  showBest: boolean;
+}
+
+/** AV-1304. The colours of a sector faster than the best before it, and of one slower. */
+export interface OverlaySectorTimesSetting {
+  fasterColor: string;
+  slowerColor: string;
+}
+
+/** AV-1304. The delta bar: the seconds its half runs to (0.5 to 10), the predicted lap time beside it, and the colours ahead and behind. */
+export interface OverlayLapDeltaSetting {
+  range: number;
+  showPredicted: boolean;
+  aheadColor: string;
+  behindColor: string;
 }
 
 /** AV-1019. What a chart is measured along: seconds of the activity, or metres along it. */
@@ -324,7 +408,20 @@ export interface OverlaySplitsSetting {
  * AV-1019. The types that read one moment of the activity and mean nothing
  * without it: a picture that shows none (the map image) leaves them out.
  */
-export const MOMENT_COMPONENT_TYPES: readonly OverlayComponentType[] = ['zones', 'dial', 'chart', 'gradient', 'compass', 'splits'];
+export const MOMENT_COMPONENT_TYPES: readonly OverlayComponentType[] = [
+  'zones',
+  'dial',
+  'chart',
+  'gradient',
+  'compass',
+  'splits',
+  // AV-1304 (TD-112).
+  'steering',
+  'gForce',
+  'lapTimer',
+  'sectorTimes',
+  'lapDelta',
+];
 
 /**
  * AV-1010. Components that describe the whole activity rather than a moment of
@@ -506,6 +603,18 @@ export interface OverlayComponent {
   compass?: OverlayCompassSetting;
   /** AV-1021. `splits`: the source, the clock, what is shown and the colours. No data source: it reads the activity's laps and distance. */
   splits?: OverlaySplitsSetting;
+  /** AV-1304 (TD-112). A `gauge`'s way up and whether it writes its value. Absent is horizontal, with the value. */
+  bar?: OverlayBarSetting;
+  /** AV-1304. `steering`: the wheel's colour and whether the angle is written. The source is always the steering angle. */
+  steering?: OverlaySteeringSetting;
+  /** AV-1304. `gForce`: the range, the trail and the colours. No data source: it reads lateral and longitudinal G. */
+  gForce?: OverlayGForceSetting;
+  /** AV-1304. `lapTimer`: what it shows besides the current lap. No data source: it reads the laps. */
+  lapTimer?: OverlayLapTimerSetting;
+  /** AV-1304. `sectorTimes`: the colours of faster and slower. */
+  sectorTimes?: OverlaySectorTimesSetting;
+  /** AV-1304. `lapDelta`: the range, the predicted time and the colours. */
+  lapDelta?: OverlayLapDeltaSetting;
   /** AV-1025 (TD-094). A figure of `stopwatch`: where it starts. Absent is the cut's start, else the activity's. */
   stopwatch?: OverlayStopwatchSetting;
   /** AV-1025. A figure of `clock`: the zone, the hours, the seconds and the date. Absent is the reader's zone, 24 hours, seconds, no date. */
@@ -615,13 +724,25 @@ function parseComponent(value: unknown): OverlayComponent | string {
   const componentType = type as OverlayComponentType;
   const stillOnly = STILL_IMAGE_COMPONENT_TYPES.includes(componentType);
   // AV-1019. A gradient indicator always reads the grade and a compass the heading, whatever the file says.
+  // AV-1304. So does a steering wheel the steering angle.
   const fixedSource: OverlayDataSource | undefined =
-    componentType === 'gradient' ? { kind: 'metric', metric: 'grade' } : componentType === 'compass' ? { kind: 'metric', metric: 'heading' } : undefined;
+    componentType === 'gradient'
+      ? { kind: 'metric', metric: 'grade' }
+      : componentType === 'compass'
+        ? { kind: 'metric', metric: 'heading' }
+        : componentType === 'steering'
+          ? { kind: 'metric', metric: 'steering' }
+          : undefined;
   const needsSource =
     componentType !== 'routeInset' &&
     componentType !== 'gradient' &&
     componentType !== 'compass' &&
     componentType !== 'splits' &&
+    // AV-1304. The G plot reads two channels and the lap components the laps: none has a source of its own.
+    componentType !== 'gForce' &&
+    componentType !== 'lapTimer' &&
+    componentType !== 'sectorTimes' &&
+    componentType !== 'lapDelta' &&
     componentType !== 'progress' &&
     componentType !== 'elevationProfile' &&
     componentType !== 'shape' &&
@@ -721,6 +842,16 @@ function parseComponent(value: unknown): OverlayComponent | string {
   if (componentType === 'gradient') component.gradient = parseGradientSetting(value.gradient);
   if (componentType === 'compass') component.compass = parseCompassSetting(value.compass);
   if (componentType === 'splits') component.splits = parseSplitsSettings(value.splits);
+  // AV-1304 (TD-112). The motorsport components' settings, each read as it may be drawn and by its defaults where it cannot be.
+  if (componentType === 'steering') component.steering = parseSteeringSetting(value.steering);
+  if (componentType === 'gForce') component.gForce = parseGForceSetting(value.gForce);
+  if (componentType === 'lapTimer') component.lapTimer = parseLapTimerSetting(value.lapTimer);
+  if (componentType === 'sectorTimes') component.sectorTimes = parseSectorTimesSetting(value.sectorTimes);
+  if (componentType === 'lapDelta') component.lapDelta = parseLapDeltaSetting(value.lapDelta);
+  if (componentType === 'gauge') {
+    const bar = parseBarSetting(value.bar);
+    if (bar) component.bar = bar;
+  }
   if (componentType === 'elevationProfile' && isRecord(value.elevationProfile) && value.elevationProfile.climbs === true) component.elevationProfile = { climbs: true };
   // AV-1025. A stopwatch's start and a clock's zone and format, read by name; absent members are the defaults, and an older layout has neither.
   if ((componentType === 'text' || componentType === 'gauge') && source?.kind === 'metric') {
@@ -734,7 +865,8 @@ function parseComponent(value: unknown): OverlayComponent | string {
     const figure = parseFigure(value.figure);
     if (figure) component.figure = figure;
   }
-  if (SMOOTHED_TYPES.includes(componentType) && isRecord(value.smoothing) && canSmooth(source)) {
+  // AV-1304. The G plot has no source: its two channels are both ones that may be averaged.
+  if (SMOOTHED_TYPES.includes(componentType) && isRecord(value.smoothing) && (componentType === 'gForce' || canSmooth(source))) {
     const seconds = value.smoothing.windowSeconds;
     if (isNumber(seconds) && seconds > 0) {
       component.smoothing = { windowSeconds: Math.min(SMOOTHING_LIMITS.max, seconds) };
@@ -778,8 +910,8 @@ const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const HEX6 = /^#[0-9a-f]{6}$/i;
 
 /** The types that style a label over a value (AV-1015), and the ones whose value may be smoothed (AV-1016). */
-const LABELLED_TYPES: readonly OverlayComponentType[] = ['text', 'gauge', 'zones', 'dial', 'chart', 'gradient', 'compass', 'splits'];
-const SMOOTHED_TYPES: readonly OverlayComponentType[] = ['text', 'gauge', 'zones', 'dial', 'gradient', 'compass'];
+const LABELLED_TYPES: readonly OverlayComponentType[] = ['text', 'gauge', 'zones', 'dial', 'chart', 'gradient', 'compass', 'splits', 'steering', 'gForce', 'lapTimer', 'sectorTimes', 'lapDelta'];
+const SMOOTHED_TYPES: readonly OverlayComponentType[] = ['text', 'gauge', 'zones', 'dial', 'gradient', 'compass', 'steering', 'gForce'];
 
 const hex6 = (value: unknown, fallback: string): string => (typeof value === 'string' && HEX6.test(value) ? value.toLowerCase() : fallback);
 
@@ -802,7 +934,64 @@ export function parseDialSetting(raw: unknown): OverlayDialSetting {
     needleColor: hex6(record.needleColor, DEFAULT_DIAL.needleColor),
   };
   if (isNumber(record.majorStep) && record.majorStep > 0) dial.majorStep = record.majorStep;
+  // AV-1304 (TD-112). A red zone and a shift light, kept only as they may be drawn.
+  if (isNumber(record.redFrom)) dial.redFrom = record.redFrom;
+  if (isRecord(record.shiftLight) && isNumber(record.shiftLight.at)) {
+    dial.shiftLight = { at: record.shiftLight.at, color: hex6(record.shiftLight.color, DEFAULT_SHIFT_COLOR) };
+  }
   return dial;
+}
+
+/** AV-1304 (TD-112). A steering wheel's settings, by their defaults where they do not read. */
+export function parseSteeringSetting(raw: unknown): OverlaySteeringSetting {
+  const record = isRecord(raw) ? raw : {};
+  return { wheelColor: hex6(record.wheelColor, DEFAULT_STEERING.wheelColor), angle: record.angle === undefined ? DEFAULT_STEERING.angle : record.angle === true };
+}
+
+/** AV-1304. A G plot's settings: the range kept to 1 to 5 g, the trail to 0 to 10 s, the colours `#rrggbb`. */
+export function parseGForceSetting(raw: unknown): OverlayGForceSetting {
+  const record = isRecord(raw) ? raw : {};
+  const { range, trailSeconds } = G_FORCE_LIMITS;
+  return {
+    range: isNumber(record.range) ? Math.min(range.max, Math.max(range.min, record.range)) : DEFAULT_G_FORCE.range,
+    trailSeconds: isNumber(record.trailSeconds) ? Math.min(trailSeconds.max, Math.max(trailSeconds.min, record.trailSeconds)) : DEFAULT_G_FORCE.trailSeconds,
+    ringColor: hex6(record.ringColor, DEFAULT_G_FORCE.ringColor),
+    pointColor: hex6(record.pointColor, DEFAULT_G_FORCE.pointColor),
+  };
+}
+
+/** AV-1304. The lap timer's settings: the last lap and the best lap are shown unless turned off. */
+export function parseLapTimerSetting(raw: unknown): OverlayLapTimerSetting {
+  const record = isRecord(raw) ? raw : {};
+  return {
+    showLast: record.showLast === undefined ? DEFAULT_LAP_TIMER.showLast : record.showLast === true,
+    showBest: record.showBest === undefined ? DEFAULT_LAP_TIMER.showBest : record.showBest === true,
+  };
+}
+
+/** AV-1304. The sector times' colours. */
+export function parseSectorTimesSetting(raw: unknown): OverlaySectorTimesSetting {
+  const record = isRecord(raw) ? raw : {};
+  return { fasterColor: hex6(record.fasterColor, DEFAULT_SECTOR_TIMES.fasterColor), slowerColor: hex6(record.slowerColor, DEFAULT_SECTOR_TIMES.slowerColor) };
+}
+
+/** AV-1304. The delta bar's settings: the range kept to 0.5 to 10 s. */
+export function parseLapDeltaSetting(raw: unknown): OverlayLapDeltaSetting {
+  const record = isRecord(raw) ? raw : {};
+  const { range } = LAP_DELTA_LIMITS;
+  return {
+    range: isNumber(record.range) ? Math.min(range.max, Math.max(range.min, record.range)) : DEFAULT_LAP_DELTA.range,
+    showPredicted: record.showPredicted === undefined ? DEFAULT_LAP_DELTA.showPredicted : record.showPredicted === true,
+    aheadColor: hex6(record.aheadColor, DEFAULT_LAP_DELTA.aheadColor),
+    behindColor: hex6(record.behindColor, DEFAULT_LAP_DELTA.behindColor),
+  };
+}
+
+/** AV-1304. A bar gauge's setting, or `undefined` when it is the plain horizontal bar with its value (a layout from before has none). */
+export function parseBarSetting(raw: unknown): OverlayBarSetting | undefined {
+  if (!isRecord(raw)) return undefined;
+  const bar: OverlayBarSetting = { orientation: raw.orientation === 'vertical' ? 'vertical' : 'horizontal', showValue: raw.showValue !== false };
+  return bar.orientation === DEFAULT_BAR.orientation && bar.showValue === DEFAULT_BAR.showValue ? undefined : bar;
 }
 
 /** AV-1019 (TD-087). A chart's settings as they may be drawn; the window is a positive number up to a million or absent (the whole activity). */
@@ -1095,6 +1284,23 @@ export function unavailableBindings(
       if (reason) warnings.push({ componentId: component.id, source: 'splits', message: `${reason} The splits are not shown.` });
       continue;
     }
+    if (component.visible && component.type === 'gForce') {
+      // AV-1304. The G plot reads two channels, and needs both.
+      for (const metric of ['lateralG', 'longitudinalG'] as const) {
+        const id = `metric:${metric}`;
+        if (!timeline.available.has(id)) {
+          warnings.push({ componentId: component.id, source: id, message: `${describeSource({ kind: 'metric', metric }, timeline)} is not in this activity, so the G plot is not shown.` });
+        }
+      }
+      continue;
+    }
+    if (component.visible && (component.type === 'lapTimer' || component.type === 'sectorTimes' || component.type === 'lapDelta')) {
+      // AV-1304. The lap components read the laps; the sector times need sector lines among them.
+      const sectors = component.type === 'sectorTimes';
+      const reason = !timeline.available.has(ID_LAPS) ? LAPS_MISSING : sectors && !timeline.available.has(ID_LAP_SECTORS) ? SECTORS_MISSING : undefined;
+      if (reason) warnings.push({ componentId: component.id, source: sectors ? ID_LAP_SECTORS : ID_LAPS, message: `${reason} It is not shown.` });
+      continue;
+    }
     if (!component.visible || !component.source) continue;
     const id = dataSourceId(component.source);
     if (!timeline.available.has(id)) {
@@ -1193,7 +1399,23 @@ export type ResolvedOverlayComponent =
       zones?: ResolvedZones;
       /** AV-1021. `splits`: the setting, where its splits come from here, and the units it is written in. */
       splits?: ResolvedSplits;
+      /** AV-1304 (TD-112). `gForce`: the point, its trail and what it is drawn with. */
+      gForce?: ResolvedGForce;
+      /** AV-1304. `lapTimer`, `sectorTimes` and `lapDelta`: what the laps say at this moment. */
+      lap?: OverlayLapMoment;
     };
+
+/**
+ * AV-1304 (TD-112). A G plot at one moment: the lateral and the longitudinal G (smoothed where the component is set
+ * to be), a trail of earlier moments oldest first, and whether either is derived rather than recorded (TD-109).
+ */
+export interface ResolvedGForce {
+  setting: OverlayGForceSetting;
+  lateral: number;
+  longitudinal: number;
+  trail: { lateral: number; longitudinal: number }[];
+  derived: boolean;
+}
 
 /** AV-1021. A splits component here: its setting, and the source it really reads (the laps' fall back to the distance). */
 export interface ResolvedSplits {
@@ -1460,6 +1682,14 @@ export function resolveOverlayComponent(
     if (!splitsSource) return { status: 'hidden', reason: 'no_data', componentId };
     return { status: 'ready', componentId, component, style, label: component.display?.label?.trim() || 'Split', splits: { setting, source: splitsSource, unitSystem } };
   }
+  if (component.type === 'gForce') return resolveGForce(component, componentId, style, sample, timeline);
+  if (component.type === 'lapTimer' || component.type === 'sectorTimes' || component.type === 'lapDelta') {
+    // AV-1304. The laps at this moment; a delta bar has nothing to draw on the first timed lap, an out lap or an in lap.
+    const lap = sample.lap;
+    if (!lap || (component.type === 'lapDelta' && !lap.delta)) return { status: 'hidden', reason: 'no_data', componentId };
+    const name = component.type === 'lapTimer' ? 'Lap' : component.type === 'sectorTimes' ? 'Sector' : 'Delta';
+    return { status: 'ready', componentId, component, style, label: component.display?.label?.trim() || name, lap };
+  }
   if (component.type === 'progress') {
     return sample.progress === undefined
       ? { status: 'hidden', reason: 'no_data', componentId }
@@ -1511,10 +1741,53 @@ export function resolveOverlayComponent(
     if (!range) return { status: 'hidden', reason: 'no_data', componentId };
     return { status: 'ready', componentId, component, style, label, text, fraction: rangeFraction(shown, range), value: shown, range, unitSystem };
   }
-  if (component.type === 'gradient' || component.type === 'compass') {
+  if (component.type === 'gradient' || component.type === 'compass' || component.type === 'steering') {
     return { status: 'ready', componentId, component, style, label, text, value: shown };
   }
   return { status: 'ready', componentId, component, style, label, text, fraction };
+}
+
+/**
+ * AV-1304 (TD-112). A G plot at a moment: both channels at the moment and back through the trail, every 0.25 s, each
+ * through the component's smoothing where it has one (the same trailing mean a figure takes). The trail ends where a
+ * moment has no value, so it is never drawn across a dropout.
+ */
+function resolveGForce(
+  component: OverlayComponent,
+  componentId: string,
+  style: OverlayStyle,
+  sample: OverlaySample,
+  timeline: OverlayTimeline,
+): ResolvedOverlayComponent {
+  const setting = component.gForce ?? DEFAULT_G_FORCE;
+  const windowSeconds = component.smoothing?.windowSeconds;
+  const read = (metric: 'lateralG' | 'longitudinalG', at: number): number | undefined => {
+    const source: OverlayDataSource = { kind: 'metric', metric };
+    const id = dataSourceId(source);
+    const value = at === sample.videoTimeSeconds ? sample.values[id] : timeline.sampleAt(at, id)?.values[id];
+    if (value === undefined) return undefined;
+    return (windowSeconds ? smoothedValueAt(timeline, source, at, windowSeconds) : undefined) ?? value;
+  };
+  const lateral = read('lateralG', sample.videoTimeSeconds);
+  const longitudinal = read('longitudinalG', sample.videoTimeSeconds);
+  if (lateral === undefined || longitudinal === undefined) return { status: 'hidden', reason: 'no_data', componentId };
+  const trail: { lateral: number; longitudinal: number }[] = [];
+  for (let k = 1; k * G_TRAIL_STEP_SECONDS <= setting.trailSeconds + 1e-9; k += 1) {
+    const at = sample.videoTimeSeconds - k * G_TRAIL_STEP_SECONDS;
+    const a = read('lateralG', at);
+    const b = read('longitudinalG', at);
+    if (a === undefined || b === undefined) break;
+    trail.unshift({ lateral: a, longitudinal: b });
+  }
+  const derived = timeline.derivedMetrics?.has('metric:lateralG') === true || timeline.derivedMetrics?.has('metric:longitudinalG') === true;
+  return {
+    status: 'ready',
+    componentId,
+    component,
+    style,
+    label: component.display?.label?.trim() || 'G-force',
+    gForce: { setting, lateral, longitudinal, trail, derived },
+  };
 }
 
 /**

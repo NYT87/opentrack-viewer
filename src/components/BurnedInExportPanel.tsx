@@ -1,3 +1,4 @@
+import { useOverlayLapSource } from './useOverlayLapSource';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Activity } from '../domain/activity';
 import { formatDuration, type UnitSystem } from '../domain/units';
@@ -131,13 +132,16 @@ export function BurnedInExportPanel({
   const output = useRef<ExportOutput | undefined>(undefined);
 
   const durationSeconds = video.timing?.durationSeconds ?? media?.durationSeconds;
+  // AV-1304 (TD-112). The laps the lap components time by, the same for the preview and every export.
+  const { source: laps } = useOverlayLapSource(activity);
   const timeline = useMemo(
     () =>
       buildOverlayTimeline(activity, {
         video: { durationSeconds: durationSeconds ?? 0, start: video.timing?.start, warp: videoWarp },
         offsetSeconds,
+        laps,
       }),
-    [activity, durationSeconds, video.timing?.start, videoWarp, offsetSeconds],
+    [activity, durationSeconds, video.timing?.start, videoWarp, offsetSeconds, laps],
   );
 
   const ready = media !== undefined && durationSeconds !== undefined && durationSeconds > 0;
@@ -328,6 +332,7 @@ export function BurnedInExportPanel({
           videoStart: video.timing?.start,
           ...(videoWarp ? { videoWarp } : {}),
           offsetSeconds,
+          ...(laps ? { laps } : {}),
           ...(range.trimmed ? { trim: { start: range.start, end: range.end } } : {}),
           units,
           template: built.template,
