@@ -1336,7 +1336,7 @@ test('rejects an unsupported file before parsing', async ({ page }) => {
 test('says what a text file that is no activity looks like (AV-1302)', async ({ page }) => {
   await loadFixture(page, 'not-gpx.txt');
 
-  await expect(page.getByRole('alert')).toContainText('looks like text that is not a table, a VBO or NMEA log');
+  await expect(page.getByRole('alert')).toContainText('looks like text that is not a table, a VBO, NMEA or BRD log');
 });
 
 test('never uploads the activity file (privacy regression)', async ({ page }) => {
@@ -2026,6 +2026,21 @@ test('opens a Racelogic VBO and an NMEA log with no mapping step (AV-1302)', asy
   await expect(page.getByText('1 parser warning')).toBeVisible();
   await page.getByText('1 parser warning').click();
   await expect(page.getByText('Sentences left out: 1 with a bad checksum, 1 with no fix.')).toBeVisible();
+});
+
+test('opens a DriftBox .brd and lists its laps from the file (AV-1306)', async ({ page }) => {
+  await useRouteOnlyBasemap(page);
+  await loadFixture(page, 'motorsport-driftbox.brd');
+  await expect(mappingDialog(page)).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Sport' })).toHaveValue('motorsport');
+  const timing = page.getByRole('region', { name: 'Lap timing' });
+  await expect(timing).toContainText('Laps from the file');
+  const table = timing.getByRole('table');
+  await expect(table).toContainText('Lap 3');
+  // The DriftBox's own lap times: 9.42, 8.92 and 9.76 s, the second the best.
+  await expect(table.getByRole('row', { name: /Highlight lap 1 / })).toContainText('0:09.420');
+  await expect(table.getByRole('row', { name: /Highlight lap 2 / })).toContainText('0:08.920');
+  await expect(table.getByRole('row', { name: /Highlight lap 3 / })).toContainText('0:09.760');
 });
 
 /** A CSV of `rows` rows of nine columns, written to the size a long log has. */

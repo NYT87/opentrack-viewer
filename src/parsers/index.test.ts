@@ -220,6 +220,14 @@ describe('data logs through the pipeline (AV-1302)', () => {
     expect((await parseActivityFile(fixtureFile('motorsport-log.nmea', 'text/plain'))).activity.source.format).toBe('nmea');
   });
 
+  it('opens a DriftBox .brd with its laps and no mapping step (AV-1306)', async () => {
+    const { activity, detection } = await parseActivityFile(fixtureFile('motorsport-driftbox.brd', 'application/octet-stream'));
+    expect(detection).toEqual({ format: 'brd', via: 'content' });
+    expect(activity.laps).toHaveLength(3);
+    const lapTimer = (await parseActivityFile(fixtureFile('motorsport-driftbox.vbo', 'text/plain'))).activity;
+    expect(lapTimer.laps).toHaveLength(3);
+  });
+
   it('names a log it cannot read as a log error', async () => {
     await expect(parseActivityFile(new File(['[header]\ntime\n[data]\n'], 'x.vbo'))).rejects.toMatchObject({ code: 'invalid_log' });
   });

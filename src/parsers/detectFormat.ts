@@ -33,6 +33,8 @@ const EXTENSION_FORMATS: Record<string, ActivitySourceFormat> = {
   // plain text file with that name is not offered a column mapping.
   vbo: 'vbo',
   nmea: 'nmea',
+  // AV-1306 (TD-114). A DriftBox export.
+  brd: 'brd',
   mp4: 'video',
   mov: 'video',
 };
@@ -46,7 +48,7 @@ const EXTENSION_FORMATS: Record<string, ActivitySourceFormat> = {
  * drop zone has nowhere to put. Adding it here would build the thing that task
  * exists to avoid.
  */
-export const SUPPORTED_FORMATS: ActivitySourceFormat[] = ['gpx', 'fit', 'tcx', 'kml', 'csv', 'vbo', 'nmea'];
+export const SUPPORTED_FORMATS: ActivitySourceFormat[] = ['gpx', 'fit', 'tcx', 'kml', 'csv', 'vbo', 'nmea', 'brd'];
 
 /** AV-1302. Other extensions a data log goes by: they are read as CSV when their content says so. */
 export const LOG_TEXT_EXTENSIONS = ['tsv', 'txt', 'log'];
@@ -100,7 +102,7 @@ export async function detectFormat(file: File): Promise<FormatDetection> {
 
   const byExtension = EXTENSION_FORMATS[extension];
   // A name is not enough for a text log when what is inside is binary (a spreadsheet, UTF-16) or nothing.
-  if (['csv', 'vbo', 'nmea'].includes(byExtension ?? '') && (logHead === '\0' || logHead.trim() === '')) {
+  if (['csv', 'vbo', 'nmea', 'brd'].includes(byExtension ?? '') && (logHead === '\0' || logHead.trim() === '')) {
     throw new ActivityError('unsupported_format', `"${file.name}" is not a text log: it looks like ${describeContent(logHead)}.`);
   }
   if (byExtension) return { format: byExtension, via: 'extension' };
@@ -133,7 +135,7 @@ function unsupportedMessage(format: ActivitySourceFormat): string {
       'support for them is not available yet.';
   }
   return (
-    `${format.toUpperCase()} files are not supported yet. This build reads GPX, FIT, TCX, KML, CSV, VBO and NMEA.`
+    `${format.toUpperCase()} files are not supported yet. This build reads GPX, FIT, TCX, KML, CSV, VBO, NMEA and BRD.`
   );
 }
 
@@ -210,7 +212,7 @@ async function readLogHead(file: File): Promise<string> {
 
 function describeContent(head: string): string {
   if (head === '\0') return 'binary data';
-  return head.trim() === '' ? 'an empty file' : 'text that is not a table, a VBO or NMEA log';
+  return head.trim() === '' ? 'an empty file' : 'text that is not a table, a VBO, NMEA or BRD log';
 }
 
 /** AV-1302. The checksum of a sentence: XOR of the characters between `$` and `*`, as two hex digits. */
@@ -248,12 +250,25 @@ export function sniffDelimiter(lines: string[]): string | undefined {
   return best?.delimiter;
 }
 
+const BRD_LAP_TIME = /^\d+:\d\d\.\d+$/;
+
+/**
+ * AV-1306 (TD-114). A DriftBox `.brd` row: 20 or more tab fields, a lap number, a lap time `mm:ss.ss`, and a
+ * decimal latitude and longitude in fields 8 and 9. The layout is read from one session's export.
+ */
+function isBrdRow(line: string): boolean {
+  const cells = line.split('\t');
+  if (cells.length < 20 || !/^\d+$/.test(cells[0]!) || Number(cells[0]) < 1 || !BRD_LAP_TIME.test(cells[1]!)) return false;
+  const decimal = (cell: string, limit: number) => /^-?\d+(\.\d+)?$/.test(cell) && Math.abs(Number(cell)) <= limit;
+  return decimal(cells[7]!, 90) && decimal(cells[8]!, 180);
+}
+
 /**
  * AV-1302 (TD-110). VBO by its `[header]` and `[data]`/`[column names]` lines; NMEA by a `$GP`/`$GN`/`$GL`
- * sentence whose checksum holds, among the first lines; CSV or TSV by a header row (some cell not a number)
+ * sentence whose checksum holds, among the first lines; BRD by its first rows (AV-1306); CSV or TSV by a header row (some cell not a number)
  * and a delimiter that gives every row of the first few the same number of fields.
  */
-export function detectLogFormat(head: string): 'vbo' | 'nmea' | 'csv' | undefined {
+export function detectLogFormat(head: string): 'vbo' | 'nmea' | 'brd' | 'csv' | undefined {
   if (head === '\0') return undefined;
   const lines = head.split(/\r?\n/).slice(0, 200).map((line) => line.slice(0, 2000));
   const trimmed = lines.map((line) => line.trim().toLowerCase());
@@ -262,6 +277,8 @@ export function detectLogFormat(head: string): 'vbo' | 'nmea' | 'csv' | undefine
   }
   const first = lines.filter((line) => line.trim() !== '').slice(0, 20);
   if (first.some((line) => NMEA_SENTENCE.test(line) && nmeaChecksumOk(line.trim()))) return 'nmea';
+  // AV-1306. A `.brd` has no header row, so the CSV sniffer would take its first row for names: asked first.
+  if (first.length > 0 && first.slice(0, 5).every(isBrdRow)) return 'brd';
   const rows = first.slice(0, 6);
   if (rows.length >= 2) {
     const delimiter = sniffDelimiter(rows);

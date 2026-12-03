@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readFixture } from '../../test/helpers/fixtures';
 import { suggestColumns, type ColumnMapping } from '../csv/fields';
 import { csvRows, parseCsv, readCsvHead, readNumber } from '../csv/parseCsv';
+import { parseBrd } from '../brd/parseBrd';
+import { timeFileLaps } from '../../domain/laps/timing';
 import { parseNmea } from '../nmea/parseNmea';
 import { parseVbo } from '../vbo/parseVbo';
 import { LogSink } from './sink';
@@ -192,6 +194,143 @@ describe('parseVbo (AV-1302)', () => {
   it('refuses a file with no data section, and survives a line with no end', () => {
     expect(() => parseVbo('[header]\ntime\n')).toThrowError(/no \[header\] or no \[data\]/);
     expect(() => parseVbo('x'.repeat(200_000))).toThrowError();
+  });
+});
+
+describe('a VBO whose time is a lap timer (AV-1306)', () => {
+  const secondsOf = (a: ReturnType<typeof parseVbo>) => a.points.map((p) => p.time!.getTime() / 1000);
+
+  it('starts a lap at each fall to zero, in order, relative, with lap 1 starting at 0', () => {
+    const activity = parseVbo(readFixture('motorsport-driftbox.vbo'));
+    const seconds = secondsOf(activity);
+    expect(seconds.every((s, i) => i === 0 || s >= seconds[i - 1]!)).toBe(true);
+    expect(seconds[0]).toBeCloseTo(0.6);
+    expect(activity.warnings.map((w) => w.code)).toContain('log_time_relative');
+    expect(activity.warnings.map((w) => w.code)).not.toContain('unordered_timestamps');
+    expect(activity.metadata.sport).toBe('motorsport');
+    const laps = activity.laps!;
+    expect(laps).toHaveLength(3);
+    expect(laps[0]!.startTime!.getTime()).toBe(0);
+    laps.forEach((lap, k) => {
+      expect(lap.index).toBe(k);
+      if (k > 0) expect(lap.startTime).toEqual(laps[k - 1]!.endTime);
+    });
+    // The laps are the circle's: 9.4, 8.97 and 9.8 s at 20, 21 and 19.2 m/s, to a row step and the timer's 0.1 s.
+    expect(laps.map((lap) => lap.durationSeconds!)[0]).toBeCloseTo(9.4, 0);
+    expect(laps[1]!.durationSeconds!).toBeLessThan(laps[0]!.durationSeconds!);
+    expect(laps[2]!.durationSeconds!).toBeGreaterThan(laps[0]!.durationSeconds!);
+    expect(laps[2]!.endTime!.getTime()).toBe(activity.points.at(-1)!.time!.getTime());
+    expect(laps[2]!.partial).toBe(true);
+  });
+
+  it('places a lap at the last reading plus the mean step; rows sharing a time stay as they are', () => {
+    const text = [
+      '[header]', 'time', 'latitude', 'longitude', '', '[column names]', 'time lat long', '', '[data]',
+      '0010.0 +2100.0 -8340.0', '0010.0 +2100.1 -8340.0', '0010.2 +2100.2 -8340.0', '0010.2 +2100.3 -8340.0',
+      '0010.4 +2100.4 -8340.0', '0000.0 +2100.5 -8340.0', '0000.2 +2100.6 -8340.0',
+    ].join('\r\n');
+    const activity = parseVbo(text);
+    // Steps inside lap 1: 0, 0.2, 0, 0.2, a mean of 0.1: lap 2 starts at 10.4 + 0.1. The last lap ends with the log.
+    expect(secondsOf(activity).map((s) => +s.toFixed(2))).toEqual([10, 10, 10.2, 10.2, 10.4, 10.5, 10.7]);
+    expect(activity.laps!.map((lap) => +lap.startTime!.getTime() / 1000)).toEqual([0, 10.5]);
+    expect(activity.laps![1]!.endTime!.getTime()).toBe(10_700);
+  });
+
+  it('is a lap timer under any date line, and not where the clock reads an hour or more (review)', () => {
+    const head = ['[header]', 'time', 'latitude', 'longitude', '', '[column names]', 'time lat long', '', '[data]'];
+    const body = ['223000.00 +2100.0 -8340.0', '223001.00 +2100.1 -8340.0', '000003.00 +2100.2 -8340.0', '000004.00 +2100.3 -8340.0'];
+    const dated = parseVbo(['File created on 31/12/2025 @ 22:00:00', '', ...head, ...body].join('\r\n'));
+    expect(dated.laps).toBeUndefined();
+    expect(dated.metadata.startTime).toBeDefined();
+    const timer = ['0010.0 +2100.0 -8340.0', '0010.1 +2100.1 -8340.0', '0000.0 +2100.2 -8340.0', '0000.1 +2100.3 -8340.0'];
+    const withDate = parseVbo(['File created on 25/07/2022 @ 03:47:28', '', ...head, ...timer].join('\r\n'));
+    expect(withDate.laps).toHaveLength(2);
+    expect(withDate.points.map((p) => p.time!.getTime() / 1000)).toEqual([10, 10.1, 10.2, 10.3]);
+    expect(withDate.warnings.map((w) => w.code)).toContain('log_time_relative');
+    expect(parseVbo([...head, ...body].join('\r\n')).laps).toBeUndefined();
+  });
+
+  it('lists the last lap, which ends with the log, but never as the best lap (review)', () => {
+    const activity = parseVbo(readFixture('motorsport-driftbox.vbo'));
+    expect(activity.laps!.map((lap) => lap.partial)).toEqual([undefined, undefined, true]);
+    const result = timeFileLaps([], activity.laps!);
+    expect(result.laps).toHaveLength(3);
+    expect(result.bestLap).toBe(1);
+    const short = timeFileLaps([], [
+      { index: 0, startTime: new Date(0), endTime: new Date(60_000) },
+      { index: 1, startTime: new Date(60_000), endTime: new Date(70_000), partial: true },
+    ]);
+    expect(short.bestLap).toBe(0);
+  });
+
+  it('still reads a fall at midnight as one clock, and a small step back as no lap', () => {
+    const head = ['[header]', 'time', 'latitude', 'longitude', '', '[column names]', 'time lat long', '', '[data]'];
+    const wrapped = parseVbo([...head, '235958.00 +2100.0 -8340.0', '000000.00 +2100.1 -8340.0', '000002.00 +2100.2 -8340.0'].join('\r\n'));
+    expect(wrapped.laps).toBeUndefined();
+    expect(secondsOf(wrapped)).toEqual([0, 2, 4]);
+    const back = parseVbo([...head, '100010.00 +2100.0 -8340.0', '100008.00 +2100.1 -8340.0'].join('\r\n'));
+    expect(back.laps).toBeUndefined();
+  });
+});
+
+describe('parseBrd (AV-1306)', () => {
+  const activity = parseBrd(readFixture('motorsport-driftbox.brd'), { fileName: 'a.brd' });
+  const row = (lap: number, time: string, rest: Record<number, string> = {}) => {
+    const cells = [String(lap), time, '0.10', '-0.20', '36.00', '90.00', '1', '37.0', '127.0', '12.5', ...Array(9).fill('0'), ...Array(5).fill('00:00.00'), '0'];
+    for (const [at, value] of Object.entries(rest)) cells[Number(at)] = value;
+    return cells.join('\t');
+  };
+
+  it('reads the fixture: three laps, relative time, motorsport, G and speed from the file', () => {
+    expect(activity.source.format).toBe('brd');
+    expect(activity.metadata.sport).toBe('motorsport');
+    expect(activity.points).toHaveLength(460);
+    expect(activity.warnings.map((w) => w.code)).toEqual(['log_time_relative']);
+    expect(activity.streams).toMatchObject({ hasLateralG: true, hasLongitudinalG: true, hasSpeed: true });
+    expect(activity.derived?.startTime).toBeUndefined();
+    const laps = activity.laps!;
+    expect(laps).toHaveLength(3);
+    expect(laps.map((lap) => lap.durationSeconds)).toEqual([9.42, 8.92, 9.76]);
+    expect(laps[0]!.startTime!.getTime()).toBe(0);
+    expect(laps[1]!.startTime!.getTime()).toBe(laps[0]!.endTime!.getTime());
+    expect(laps[2]!.endTime!.getTime()).toBe(activity.points.at(-1)!.time!.getTime());
+    expect(laps[2]!.partial).toBe(true);
+    expect(activity.points[0]!.time!.getTime()).toBe(600);
+  });
+
+  it('reads the fields and signs: G as recorded, km/h to m/s, degrees, metres', () => {
+    const one = parseBrd([row(1, '00:00.50'), row(1, '00:01.25')].join('\r\n'));
+    expect(one.points[1]).toMatchObject({ longitudinalG: 0.1, lateralG: -0.2, speedMetersPerSecond: 10, lat: 37, lon: 127, elevationMeters: 12.5 });
+    expect(one.points[1]!.time!.getTime()).toBe(1250);
+    expect(one.laps).toEqual([{ index: 0, startTime: new Date(0), endTime: new Date(1250), durationSeconds: 1.25, partial: true }]);
+  });
+
+  it('does not start a lap for one row with a stray lap number (review)', () => {
+    const text = [row(1, '00:01.00'), row(1, '01:02.50'), row(7, '01:02.55'), row(1, '01:03.00'), row(2, '00:00.04')].join('\n');
+    const result = parseBrd(text);
+    expect(result.laps).toHaveLength(2);
+    expect(result.points.map((p) => p.time!.getTime())).toEqual([1000, 62_500, 62_550, 63_000, 63_040]);
+  });
+
+  it('starts a lap where the number changes, at the last lap time of the one before', () => {
+    const text = [row(1, '00:01.00'), row(1, '01:02.50'), row(2, '00:00.04'), row(2, '00:03.00')].join('\n');
+    const result = parseBrd(text);
+    expect(result.points.map((p) => p.time!.getTime())).toEqual([1000, 62_500, 62_540, 65_500]);
+    expect(result.laps!.map((lap) => [lap.startTime!.getTime(), lap.endTime!.getTime()])).toEqual([[0, 62_500], [62_500, 65_500]]);
+  });
+
+  it('gives no position to 0, 0, drops unreadable rows and cells, and reads no sector time', () => {
+    const text = [row(1, '00:01.00', { 7: '0', 8: '0' }), row(1, '00:02.00', { 4: 'x' }), 'nonsense', row(0, '00:03.00'), '', row(1, '00:04.00')].join('\n');
+    const result = parseBrd(text);
+    expect(result.points).toHaveLength(3);
+    expect(result.points[0]!.lat).toBeUndefined();
+    expect(result.points[1]!.speedMetersPerSecond).toBeUndefined();
+    expect(result.warnings.find((w) => w.code === 'log_values_dropped')!.message).toContain('3 cells that are not numbers');
+    expect(JSON.stringify(result)).not.toContain('sector');
+  });
+
+  it('has nothing to show for a file with no usable row', () => {
+    expect(() => parseBrd('nonsense\n')).toThrowError(/No usable rows/);
   });
 });
 

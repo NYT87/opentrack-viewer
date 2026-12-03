@@ -129,7 +129,7 @@ describe('arriving with nothing: direct entry and reload (AV-1102)', () => {
     expect(within(empty).getByRole('button', { name: 'Start a blank track' })).toBeInTheDocument();
     expect(screen.getByTestId('track-input')).toHaveAttribute(
       'accept',
-      '.gpx,.fit,.tcx,.kml,.csv,.vbo,.nmea,.tsv,.txt,.log',
+      '.gpx,.fit,.tcx,.kml,.csv,.vbo,.nmea,.brd,.tsv,.txt,.log',
     );
     expect(screen.queryByRole('region', { name: 'Planned track' })).not.toBeInTheDocument();
     expect(useRouteDraftStore.getState().draft).toBeUndefined();

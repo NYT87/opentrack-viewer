@@ -2,6 +2,7 @@ import {
   computeStreams,
   MAX_PLAUSIBLE_MOTORSPORT_SPEED_MPS,
   type Activity,
+  type ActivityLap,
   type ActivityPoint,
   type ActivitySourceFormat,
   type ActivitySport,
@@ -47,6 +48,8 @@ export interface FinishOptions {
   /** True when the log states no date or clock: its times are seconds from its start. */
   relativeTime: boolean;
   warnings?: ActivityWarning[];
+  /** AV-1306 (TD-114). The laps a logger states (a lap timer's falls, the `.brd`'s lap numbers). */
+  laps?: ActivityLap[];
 }
 
 export class LogSink {
@@ -89,7 +92,7 @@ export class LogSink {
 
     const index = this.seen++;
     if (index % this.stride !== 0) return;
-    const time = finite(timeMs) ? new Date(timeMs) : finite(seconds) ? new Date(seconds * 1000) : undefined;
+    const time = finite(timeMs) ? new Date(timeMs) : finite(seconds) ? new Date(Math.round(seconds * 1000)) : undefined;
     this.points.push({ ...point, ...(time ? { time } : {}), index: 0 } as ActivityPoint);
     if (this.points.length >= this.maxPoints) {
       // Over the cap: keep every other point and take every other one from now on.
@@ -105,6 +108,11 @@ export class LogSink {
       delete point[key];
       this.drop(kind);
     }
+  }
+
+  /** AV-1306. Moves the points kept so far: a lap timer's first reading is known only when its first lap ends. */
+  shift(seconds: number): void {
+    this.points = this.points.map((point) => (point.time ? { ...point, time: new Date(point.time.getTime() + Math.round(seconds * 1000)) } : point));
   }
 
   finish(options: FinishOptions): Activity {
@@ -145,6 +153,7 @@ export class LogSink {
       },
       metadata: { sport: options.sport ?? 'unknown' },
       points,
+      ...(options.laps?.length ? { laps: options.laps } : {}),
       streams: computeStreams(points),
       warnings,
     };

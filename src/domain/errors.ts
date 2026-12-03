@@ -25,7 +25,7 @@ export type ActivityErrorCode =
 
 const HINTS: Record<ActivityErrorCode, string> = {
   import_limit_exceeded: 'Split or simplify the file and try again.',
-  unsupported_format: 'Try a .gpx, .fit, .tcx, .kml, .csv, .vbo or .nmea file.',
+  unsupported_format: 'Try a .gpx, .fit, .tcx, .kml, .csv, .vbo, .nmea or .brd file.',
   invalid_gpx_xml: 'The file could not be read as GPX XML. It may be truncated or corrupted.',
   no_route_points: 'The file parsed, but contained no track points to display.',
   no_location_stream: 'This activity has no GPS coordinates, so no route can be drawn.',
