@@ -14,6 +14,8 @@ import {
   beginsStretch,
   draftFromActivity,
   draftToActivity,
+  discardRuns,
+  mergedSectionBounds,
   sectionBounds,
   stretchLengths,
   type DraftPlace,
@@ -48,8 +50,16 @@ interface Appended {
   added: number;
 }
 
-/** What a press on the map does: adds a point at the end, or moves the selected one. */
-type ClickMode = 'add' | 'move';
+/**
+ * What a press on the map does: selects the point pressed (the default, so a
+ * stray press never changes the track), adds a point at the end once the
+ * reader turns that on, or moves the selected one.
+ */
+type ClickMode = 'select' | 'add' | 'move';
+/** Move needs a selected point: without one, a press selects again. */
+const withoutSelection = (mode: ClickMode): ClickMode => (mode === 'move' ? 'select' : mode);
+/** An empty track has nothing to select: a press there can only mean a first point. */
+const startingMode = (draft: RouteDraft | undefined): ClickMode => (draft?.points.length === 0 ? 'add' : 'select');
 
 const KIND_LABEL: Record<RouteDraft['kind'], string> = {
   blank: 'A new planned track',
@@ -89,7 +99,7 @@ export function RouteBuilderPage() {
   const addPointToDraft = useRouteDraftStore((state) => state.addPoint);
   const removePointFromDraft = useRouteDraftStore((state) => state.removePoint);
   const movePointInDraft = useRouteDraftStore((state) => state.movePoint);
-  const discardSectionOfDraft = useRouteDraftStore((state) => state.discardSection);
+  const discardSectionsOfDraft = useRouteDraftStore((state) => state.discardSections);
   const joinBeforeInDraft = useRouteDraftStore((state) => state.joinBefore);
   const splitBeforeInDraft = useRouteDraftStore((state) => state.splitBefore);
   const undo = useRouteDraftStore((state) => state.undo);
@@ -118,18 +128,26 @@ export function RouteBuilderPage() {
     mode: ClickMode;
     fromId?: string;
     toId?: string;
-  }>({ mode: 'add' });
+    /** Sections already marked and set aside, to be discarded with the one being marked. */
+    kept?: DraftSection[];
+  }>({ mode: 'select' });
   const sameDraft = draft !== undefined && wanted.draftId === draft.id;
   const has = (id: string | undefined) =>
     sameDraft && id !== undefined && draft.points.some((point) => point.id === id) ? id : undefined;
   const selectedId = has(wanted.id);
-  const mode: ClickMode = sameDraft && selectedId ? wanted.mode : 'add';
+  const mode: ClickMode = !sameDraft ? startingMode(draft) : selectedId ? wanted.mode : withoutSelection(wanted.mode);
   const markFrom = has(wanted.fromId);
   const markTo = has(wanted.toId);
   const marks = useMemo<DraftSection | undefined>(
     () => (markFrom && markTo ? { fromId: markFrom, toId: markTo } : undefined),
     [markFrom, markTo],
   );
+  const kept = useMemo(() => {
+    if (!draft || !sameDraft) return [];
+    const ids = new Set(draft.points.map((point) => point.id));
+    return (wanted.kept ?? []).filter((held) => ids.has(held.fromId) && ids.has(held.toId));
+  }, [wanted.kept, draft, sameDraft]);
+  const allSections = useMemo(() => (marks ? [...kept, marks] : kept), [kept, marks]);
   /** Why the last edit was refused, or what the last discard did. Shown, never blocking. */
   const [notice, setNotice] = useState<string | undefined>(undefined);
 
@@ -139,8 +157,8 @@ export function RouteBuilderPage() {
   // when the draft has changed.
   const forThisDraft = useCallback(
     (current: typeof wanted) =>
-      current.draftId === draft?.id ? current : { draftId: draft?.id, mode: 'add' as const },
-    [draft?.id],
+      current.draftId === draft?.id ? current : { draftId: draft?.id, mode: startingMode(draft) },
+    [draft],
   );
   // Selecting keeps the mode only while a selection was live; coming from no
   // selection (after a remove, a deselect, a new draft) always starts in add.
@@ -152,7 +170,7 @@ export function RouteBuilderPage() {
           ...scoped,
           draftId: draft?.id,
           id,
-          mode: id !== undefined && selectedId !== undefined ? scoped.mode : 'add',
+          mode: id !== undefined && selectedId !== undefined ? scoped.mode : withoutSelection(scoped.mode),
         };
       }),
     [draft?.id, selectedId, forThisDraft],
@@ -161,10 +179,17 @@ export function RouteBuilderPage() {
     setWanted((current) => ({ ...forThisDraft(current), draftId: draft?.id, mode: next }));
   const setMarks = (fromId: string | undefined, toId: string | undefined) =>
     setWanted((current) => ({ ...forThisDraft(current), draftId: draft?.id, fromId, toId }));
+  /** Sets the marked section aside, so another can be marked and both discarded together. */
+  const keepSection = () =>
+    marks && setWanted((current) => ({ ...forThisDraft(current), draftId: draft?.id, fromId: undefined, toId: undefined, kept: [...kept, marks] }));
+  const clearSections = () =>
+    setWanted((current) => ({ ...forThisDraft(current), draftId: draft?.id, fromId: undefined, toId: undefined, kept: [] }));
 
   const track = useMemo(() => (draft ? draftToActivity(draft) : undefined), [draft]);
   /** AV-1503. The chart's cursor, kept with the draft's activity it was read from so an edit cannot leave it on another track. */
   const [hover, setHover] = useState<{ track: Activity; index: number }>();
+  /** A place clicked on the elevation chart, for the map to centre on. A new object each click, so the same place centres again. */
+  const [centerOn, setCenterOn] = useState<{ lat: number; lon: number }>();
   const hoverMarker = useMemo(
     () => (track?.ok && hover?.track === track.value ? pointToGeoJSON(track.value.points[hover.index]) : NO_MARKER),
     [track, hover],
@@ -177,20 +202,32 @@ export function RouteBuilderPage() {
     if (!draft || !marks) return undefined;
     const bounds = sectionBounds(draft, marks);
     if (!bounds.ok) return undefined;
-    const points = draft.points.slice(bounds.value.start, bounds.value.end + 1);
+    return { ...bounds.value, count: bounds.value.end - bounds.value.start + 1 };
+  }, [draft, marks]);
+  /** Every section to be discarded: the kept ones and the one marked now, overlaps merged. */
+  const selection = useMemo(() => {
+    if (!draft || allSections.length === 0) return undefined;
+    const merged = mergedSectionBounds(draft, allSections);
+    if (!merged.ok) return undefined;
+    // Each range its own stretch in the preview, so no line is drawn between them.
+    const points = merged.value.flatMap(({ start, end }, range) =>
+      draft.points.slice(start, end + 1).map((point) => ({ ...point, segmentIndex: range })),
+    );
     const preview = draftToActivity({ ...draft, points });
+    const runs = discardRuns(draft, allSections);
     return {
-      ...bounds.value,
-      count: points.length,
+      ranges: merged.value,
+      // What a discard removes: the points between the marks, never the marks.
+      count: runs.ok ? runs.value.reduce((sum, run) => sum + run.end - run.start + 1, 0) : 0,
       // Drawn as the lap layer is: in its own colour, without moving the camera.
       geometry: preview.ok ? activityToRouteGeoJSON(preview.value) : EMPTY_ROUTE_GEOMETRY,
     };
-  }, [draft, marks]);
+  }, [draft, allSections]);
   // The handles carry the section too: the line above needs two points to
   // draw, and a one-point section would otherwise be "shown" by nothing.
   const editPoints = useMemo(
-    () => editing ? draftPointsToGeoJSON(draft, selectedId, section) : undefined,
-    [draft, selectedId, section, editing],
+    () => editing ? draftPointsToGeoJSON(draft, selectedId, selection?.ranges) : undefined,
+    [draft, selectedId, selection, editing],
   );
 
   const report = (result: DraftResult<RouteDraft>): boolean => {
@@ -211,6 +248,7 @@ export function RouteBuilderPage() {
         report(movePointInDraft(selectedId, place));
         return;
       }
+      if (mode !== 'add') return;
       const result = addPointToDraft(place);
       if (report(result) && result.ok) {
         setSelectedId(result.value.points[result.value.points.length - 1]?.id);
@@ -221,16 +259,11 @@ export function RouteBuilderPage() {
   );
   const handlePointClick = useCallback((id: string) => setSelectedId(id), [setSelectedId]);
   /*
-   * AV-1108. Above the handle limit most points have no handle to press, so a
-   * press on the route line picks the nearest point instead — and is not also
-   * an add. The route's point indices are the draft's: the preview activity
-   * numbers its points in draft order. Below the limit every point has a
-   * handle, and a press on the line keeps adding a point, as it always did.
-   * In move mode a press on the line still moves the selected point: that is
-   * what the reader asked a press to do, and a point put back on the track is
-   * the commonest move there is.
+   * In select mode a press on the route line picks the nearest point, so a
+   * point is found by pressing near it, handle or not. The route's point
+   * indices are the draft's: the preview activity numbers its points in
+   * draft order.
    */
-  const thinned = (draft?.points.length ?? 0) > ALL_HANDLES_LIMIT && mode !== 'move';
   const handleRouteClick = useCallback(
     (pointIndex: number | undefined) => {
       const id = pointIndex === undefined ? undefined : draft?.points[pointIndex]?.id;
@@ -240,23 +273,21 @@ export function RouteBuilderPage() {
   );
 
   const discard = (keepGap: boolean) => {
-    if (!marks || !section) return;
-    const result = discardSectionOfDraft(marks, { keepGap });
+    if (!selection) return;
+    const result = discardSectionsOfDraft(allSections, { keepGap });
     if (!result.ok) {
       setNotice(result.error.message);
       return;
     }
-    const joined = section.start > 0 && section.start < result.value.points.length;
+    const cuts = allSections.length;
     setNotice(
-      `Discarded ${section.count} point${section.count === 1 ? '' : 's'}. ${
-        joined
-          ? keepGap
-            ? 'A gap was kept where they were.'
-            : 'The track now runs straight from the point before to the point after.'
-          : 'Nothing was on the other side of the cut to join.'
+      `Discarded ${selection.count} point${selection.count === 1 ? '' : 's'}${cuts > 1 ? ` from ${cuts} sections` : ''}. ${
+        keepGap
+          ? 'The marked points stay, with a gap between them.'
+          : 'The marked points stay, joined by a straight line.'
       } Undo takes it back.`,
     );
-    setMarks(undefined, undefined);
+    clearSections();
   };
 
   const undoLast = () => {
@@ -275,9 +306,10 @@ export function RouteBuilderPage() {
     setWanted({
       draftId: draft?.id,
       id,
-      mode: id ? mode : 'add',
+      mode: id ? mode : withoutSelection(mode),
       fromId: exists(markFrom),
       toId: exists(markTo),
+      kept: kept.filter((held) => exists(held.fromId) && exists(held.toId)),
     });
   };
 
@@ -313,7 +345,7 @@ export function RouteBuilderPage() {
     if (appendedAny && now) {
       // A joined track starts as a preview again: editing it is a choice.
       setEditingDraftId(undefined);
-      setWanted({ draftId: now.id, mode: 'add' });
+      setWanted({ draftId: now.id, mode: 'select' });
     }
     setAppended(last);
     setIntake(failure ?? { status: 'idle' });
@@ -325,7 +357,7 @@ export function RouteBuilderPage() {
     if (!result.ok) return result.error.message;
     setDraft(result.value);
     setEditingDraftId(result.value.id);
-    setWanted({ draftId: result.value.id, mode: 'add' });
+    setWanted({ draftId: result.value.id, mode: 'select' });
     setNotice(undefined);
     requestAnimationFrame(() => document.querySelector('[aria-label="Draft map"]')?.scrollIntoView?.());
     return undefined;
@@ -391,6 +423,19 @@ export function RouteBuilderPage() {
               onClear={clear}
             />
 
+            {track?.ok && (
+              <ElevationProfile
+                activity={track.value}
+                units={unitSystem}
+                emptyText="This route has no elevation"
+                onHoverPoint={(index) => setHover(index === undefined ? undefined : { track: track.value, index })}
+                onSelectPoint={(index) => {
+                  const point = index === undefined ? undefined : track.value.points[index];
+                  if (point?.lat !== undefined && point.lon !== undefined) setCenterOn({ lat: point.lat, lon: point.lon });
+                }}
+              />
+            )}
+
             <section className="box" aria-label="Draft map">
               {!editing && (
                 <div className="prose">
@@ -403,26 +448,18 @@ export function RouteBuilderPage() {
               <Suspense fallback={<MapPlaceholder reason="loading" />}>
                 <ActivityMap
                   route={route}
-                  lapRoute={section?.geometry}
+                  lapRoute={selection?.geometry}
                   marker={hoverMarker}
+                  centerOn={centerOn}
                   basemapEnabled={basemapEnabled}
                   editPoints={editPoints}
                   onPointClick={editing ? handlePointClick : undefined}
-                  onMapClick={editing ? handleMapClick : undefined}
-                  onRouteClick={editing && thinned ? handleRouteClick : undefined}
+                  onMapClick={editing && mode !== 'select' ? handleMapClick : undefined}
+                  onRouteClick={editing && mode === 'select' ? handleRouteClick : undefined}
                   fitKey={draft.id}
                 />
               </Suspense>
             </section>
-
-            {track?.ok && (
-              <ElevationProfile
-                activity={track.value}
-                units={unitSystem}
-                emptyText="This route has no elevation"
-                onHoverPoint={(index) => setHover(index === undefined ? undefined : { track: track.value, index })}
-              />
-            )}
 
             {editing && <PointEditor
               draft={draft}
@@ -432,6 +469,8 @@ export function RouteBuilderPage() {
               canUndo={canUndo}
               marks={{ fromId: markFrom, toId: markTo }}
               section={section}
+              keptCount={kept.length}
+              selection={selection}
               onSelect={setSelectedId}
               onMode={setMode}
               onAdd={addPoint}
@@ -440,6 +479,8 @@ export function RouteBuilderPage() {
               onJoin={(id) => report(joinBeforeInDraft(id))}
               onSplit={(id) => report(splitBeforeInDraft(id))}
               onMark={setMarks}
+              onKeep={keepSection}
+              onClearSections={clearSections}
               onDiscard={discard}
               onUndo={undoLast}
             />}
@@ -474,43 +515,21 @@ export function RouteBuilderPage() {
   );
 }
 
-/**
- * AV-1108. Above this many points a handle on every one is noise — they merge
- * into a solid line at any zoom that shows the track — and every edit would
- * send them all to the map again. A long track keeps handles for the points
- * that matter: the selected one, the ends of every stretch, and a section's
- * ends; the rest are picked with a press on the line, which selects the
- * nearest point, or reached with Previous and Next, as from the keyboard.
- */
-export const ALL_HANDLES_LIMIT = 2000;
-
 /** The draft's points as map features, the selected one flagged for the layer's paint. */
 function draftPointsToGeoJSON(
   draft: RouteDraft | undefined,
   selectedId: string | undefined,
-  section: { start: number; end: number } | undefined,
+  sections: readonly { start: number; end: number }[] | undefined,
 ): FeatureCollection<Point, EditPointProperties> {
-  const points = draft?.points ?? [];
-  const everyPoint = points.length <= ALL_HANDLES_LIMIT;
-  const features: FeatureCollection<Point, EditPointProperties>['features'] = [];
-  points.forEach((point, index) => {
-    const selected = point.id === selectedId;
-    const inSection = section !== undefined && index >= section.start && index <= section.end;
-    const keep =
-      everyPoint ||
-      selected ||
-      (section !== undefined && (index === section.start || index === section.end)) ||
-      index === 0 ||
-      index === points.length - 1 ||
-      (point.segmentIndex ?? 0) !== (points[index - 1]?.segmentIndex ?? 0) ||
-      (point.segmentIndex ?? 0) !== (points[index + 1]?.segmentIndex ?? 0);
-    if (!keep) return;
-    features.push({
-      type: 'Feature',
-      geometry: { type: 'Point', coordinates: [point.lon, point.lat] },
-      properties: { id: point.id, selected, inSection },
-    });
-  });
+  const features = (draft?.points ?? []).map((point, index) => ({
+    type: 'Feature' as const,
+    geometry: { type: 'Point' as const, coordinates: [point.lon, point.lat] },
+    properties: {
+      id: point.id,
+      selected: point.id === selectedId,
+      inSection: sections?.some((range) => index >= range.start && index <= range.end) ?? false,
+    },
+  }));
   return { type: 'FeatureCollection', features };
 }
 
@@ -534,6 +553,8 @@ function PointEditor({
   canUndo,
   marks,
   section,
+  keptCount,
+  selection,
   onSelect,
   onMode,
   onAdd,
@@ -542,6 +563,8 @@ function PointEditor({
   onJoin,
   onSplit,
   onMark,
+  onKeep,
+  onClearSections,
   onDiscard,
   onUndo,
 }: {
@@ -552,6 +575,8 @@ function PointEditor({
   canUndo: boolean;
   marks: { fromId: string | undefined; toId: string | undefined };
   section: SectionView | undefined;
+  keptCount: number;
+  selection: { ranges: readonly unknown[]; count: number } | undefined;
   onSelect: (id: string | undefined) => void;
   onMode: (mode: ClickMode) => void;
   onAdd: (place: DraftPlace) => void;
@@ -560,6 +585,8 @@ function PointEditor({
   onJoin: (id: string) => void;
   onSplit: (id: string) => void;
   onMark: (fromId: string | undefined, toId: string | undefined) => void;
+  onKeep: () => void;
+  onClearSections: () => void;
   onDiscard: (keepGap: boolean) => void;
   onUndo: () => void;
 }) {
@@ -601,11 +628,21 @@ function PointEditor({
           <input
             type="radio"
             name="map-click"
+            value="select"
+            checked={mode === 'select'}
+            onChange={() => onMode('select')}
+          />
+          selects the nearest point
+        </label>
+        <label className="editor__mode">
+          <input
+            type="radio"
+            name="map-click"
             value="add"
             checked={mode === 'add'}
             onChange={() => onMode('add')}
           />
-          adds a point at the end
+          adds a point at the end, extending the track
         </label>
         <label className="editor__mode">
           <input
@@ -730,8 +767,15 @@ function PointEditor({
               ? `Section starts at point ${indexOf(marks.fromId) + 1}; mark where it ends`
               : marks.toId
                 ? `Section ends at point ${indexOf(marks.toId) + 1}; mark where it starts`
-                : 'Section: none marked. Select a point and mark where a section starts and ends.'}
+                : keptCount > 0
+                  ? 'Mark another section, or discard the ones set aside.'
+                  : 'Section: none marked. Select a point and mark where a section starts and ends.'}
         </span>
+        {keptCount > 0 && (
+          <span className="summary__label">
+            {`${keptCount} more section${keptCount === 1 ? '' : 's'} set aside: ${selection?.count ?? 0} points in all to discard`}
+          </span>
+        )}
         {selected && (
           <>
             <button type="button" className="button" onClick={() => onMark(selected.id, marks.toId)}>
@@ -742,12 +786,17 @@ function PointEditor({
             </button>
           </>
         )}
-        {(marks.fromId || marks.toId) && (
-          <button type="button" className="button" onClick={() => onMark(undefined, undefined)}>
+        {section && (
+          <button type="button" className="button" onClick={onKeep}>
+            Add another section
+          </button>
+        )}
+        {(marks.fromId || marks.toId || keptCount > 0) && (
+          <button type="button" className="button" onClick={onClearSections}>
             Clear marks
           </button>
         )}
-        {section && (
+        {selection && (
           <>
             <label className="editor__mode">
               <input
@@ -758,7 +807,7 @@ function PointEditor({
               keep a gap where the section was
             </label>
             <button type="button" className="button" onClick={() => onDiscard(keepGap)}>
-              Discard section
+              {keptCount + (section ? 1 : 0) > 1 ? `Discard ${keptCount + (section ? 1 : 0)} sections` : 'Discard section'}
             </button>
           </>
         )}
@@ -768,7 +817,9 @@ function PointEditor({
         {notice ??
           (mode === 'move' && selected
             ? `Press the map to move point ${selectedIndex + 1} there.`
-            : 'Press the map to add a point at the end of the track, or type a place above. Points are not dragged: to move one, select it and press where it should go, or type its new place.')}
+            : mode === 'add'
+              ? 'Press the map to add a point at the end of the track, or type a place above. Points are not dragged: to move one, select it and press where it should go, or type its new place.'
+              : 'Press a point on the map to select it. To extend the track, choose "adds a point" above. Points are not dragged: to move one, select it and press where it should go, or type its new place.')}
       </p>
 
       <p className="video__actions">

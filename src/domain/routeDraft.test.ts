@@ -11,7 +11,7 @@ import {
 import { haversineMeters, withDerivedStats } from './stats';
 import type { Activity } from './activity';
 import { makeActivity } from '../test/helpers/activity';
-import { addPoint, appendJump, FAR_APPEND_METERS, beginsStretch, stretchLengths, discardSection, joinBefore, movePoint, removePoint, sectionBounds, splitBefore, validatePlace, type DraftPoint } from './routeDraft';
+import { addPoint, appendJump, FAR_APPEND_METERS, beginsStretch, stretchLengths, discardSection, discardSections, joinBefore, movePoint, removePoint, sectionBounds, splitBefore, validatePlace, type DraftPoint } from './routeDraft';
 
 const T0 = new Date('2024-06-01T08:00:00Z');
 const at = (s: number) => new Date(T0.getTime() + s * 1000);
@@ -583,6 +583,18 @@ describe('discarding a section (AV-1105)', () => {
     expect(new Set(segments(forward)).size).toBe(1);
     expect(forward.points[3]).toBe(draft.points[7]);
     expect(draft.points).toHaveLength(10);
+  });
+
+  it('discards the points between each section\'s marks as one edit, keeping the marks and joining them', () => {
+    const draft = deepFreeze(line());
+    // p1–p4 and p3–p6 overlap: p3 and p4 are marks, so they stay too.
+    const sections = [{ fromId: 'p6', toId: 'p9' }, { fromId: 'p1', toId: 'p4' }, { fromId: 'p3', toId: 'p6' }];
+    const joined = unwrap(discardSections(draft, sections));
+    expect(ids(joined)).toEqual(['p0', 'p1', 'p3', 'p4', 'p6', 'p9']);
+    expect(new Set(segments(joined)).size).toBe(1);
+    expect(stretchLengths(unwrap(discardSections(draft, sections, { keepGap: true })).points)).toEqual([2, 2, 1, 1]);
+    expect(discardSections(draft, [{ fromId: 'p2', toId: 'p3' }])).toMatchObject({ ok: false, error: { code: 'invalid_range' } });
+    expect(discardSections(draft, [{ fromId: 'p1', toId: 'nope' }])).toMatchObject({ ok: false, error: { code: 'unknown_point' } });
   });
 
   it('keeps a gap when asked: what follows the cut starts a stretch of its own', () => {

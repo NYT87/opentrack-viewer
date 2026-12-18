@@ -46,6 +46,17 @@ describe('ActivityMap (AV-302/AV-303)', () => {
     expect(map.layers.map((layer) => layer.id)).toContain('activity-route-line');
   });
 
+  it('centres on a place each time one is given, and not otherwise', () => {
+    const { rerender } = renderMap();
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    const before = map.easeToCalls.length;
+    rerender(<ActivityMap route={route} marker={emptyMarker} basemapEnabled centerOn={{ lat: 51.7, lon: -0.1 }} />);
+    expect(map.easeToCalls.slice(before)).toEqual([{ center: [-0.1, 51.7], duration: 300 }]);
+    rerender(<ActivityMap route={route} marker={emptyMarker} basemapEnabled centerOn={{ lat: 51.7, lon: -0.1 }} />);
+    expect(map.easeToCalls.length).toBe(before + 2);
+  });
+
   it('fits the map to the route bounds', () => {
     renderMap();
     const map = latestMap();

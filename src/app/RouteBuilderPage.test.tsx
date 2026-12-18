@@ -15,7 +15,6 @@ vi.mock('maplibre-gl', async () => {
 vi.mock('maplibre-gl/dist/maplibre-gl.css', () => ({}));
 
 const { App } = await import('./App');
-const { ALL_HANDLES_LIMIT } = await import('./RouteBuilderPage');
 const { FakeMap, latestMap, resetMapLibreMock } = await import('../test/helpers/maplibreMock');
 const { ROUTES, TOOLS_ITEMS } = await import('./routes');
 const { metadataForRoute } = await import('./seo');
@@ -585,12 +584,16 @@ describe('editing points on the map (AV-1104)', () => {
     expect(draft().points).toHaveLength(2);
     expect(draft().points[1]).toMatchObject({ lat: 44, lon: -9 });
 
-    // Deselecting takes the map back to adding: there is nothing to move. And
-    // it stays there: the next press adds and selects a point, and the press
-    // after that adds another rather than moving it (review R1-C2).
+    // Deselecting takes the map back to selecting: there is nothing to move,
+    // and a press adds nothing. Adding, once chosen, stays: the next press adds
+    // and selects a point, and the one after adds another rather than moving it
+    // (review R1-C2).
     await userEvent.click(screen.getByRole('button', { name: 'Deselect' }));
     expect(screen.getByRole('radio', { name: /moves the selected point/ })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: /adds a point/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /selects the nearest point/ })).toBeChecked();
+    press(map, 45, -9);
+    expect(draft().points).toHaveLength(2);
+    await userEvent.click(screen.getByRole('radio', { name: /adds a point/ }));
     press(map, 45, -9);
     expect(draft().points).toHaveLength(3);
     expect(screen.getByRole('radio', { name: /adds a point/ })).toBeChecked();
@@ -599,7 +602,7 @@ describe('editing points on the map (AV-1104)', () => {
     expect(draft().points[3]).toMatchObject({ lat: 46, lon: -9 });
   });
 
-  it('goes back to adding when the selected point is removed, and after starting over', async () => {
+  it('goes back to selecting when the selected point is removed, and starts a new blank track adding', async () => {
     window.location.hash = '#/route-builder';
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: 'Start a blank track' }));
@@ -608,9 +611,11 @@ describe('editing points on the map (AV-1104)', () => {
     press(map, 43.01, -8);
     await userEvent.click(screen.getByRole('radio', { name: /moves the selected point/ }));
 
-    // Removing the selected point: the next two presses both add.
+    // Removing the selected point: nothing to move, so a press selects; with
+    // adding chosen, the next two presses both add.
     await userEvent.click(screen.getByRole('button', { name: 'Remove point' }));
-    expect(screen.getByRole('radio', { name: /adds a point/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /selects the nearest point/ })).toBeChecked();
+    await userEvent.click(screen.getByRole('radio', { name: /adds a point/ }));
     press(map, 44, -8);
     press(map, 45, -8);
     expect(draft().points.map((p) => [p.lat, p.lon])).toEqual([[43, -8], [44, -8], [45, -8]]);
@@ -730,33 +735,33 @@ describe('discarding a section, with undo (AV-1105)', () => {
     expect(sectionGroup()).toHaveTextContent('Section: points 2 to 4 (3 points)');
   });
 
-  it('discards the middle, joins the road either side, and updates the preview and distance', async () => {
+  it('discards the points between the marks, keeps the marks, and joins them', async () => {
     const map = await fiveAndSelect(2);
     const before = within(screen.getByRole('region', { name: 'Planned track' })).getByText('Distance').nextSibling!.textContent;
     await userEvent.click(screen.getByRole('button', { name: 'Section starts here' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
     await userEvent.click(screen.getByRole('button', { name: 'Section ends here' }));
 
     await userEvent.click(screen.getByRole('button', { name: 'Discard section' }));
 
-    expect(draft().points.map((p) => p.id)).toEqual(['p0', 'p3', 'p4']);
+    expect(draft().points.map((p) => p.id)).toEqual(['p0', 'p1', 'p3', 'p4']);
     expect(stretches()).toBe('1');
     expect(routeFeatures(map)).toHaveLength(1);
     expect(lapFeatures(map)).toEqual([]);
-    expect(within(editor()).getByRole('status')).toHaveTextContent(/Discarded 2 points.*runs straight.*Undo takes it back/);
+    expect(within(editor()).getByRole('status')).toHaveTextContent(/Discarded 1 point\..*joined by a straight line.*Undo takes it back/);
     const after = within(screen.getByRole('region', { name: 'Planned track' })).getByText('Distance').nextSibling!.textContent;
     expect(after).not.toBe(before);
-    // The marks went with the points; no section is pending.
+    // The marks are spent; no section is pending.
     expect(screen.queryByRole('button', { name: 'Discard section' })).not.toBeInTheDocument();
   });
 
-  it('keeps a gap when asked, so the two sides are separate stretches', async () => {
-    // A one-point section, the middle point: two points remain either side,
-    // enough for a line on each.
-    const map = await fiveAndSelect(3);
+  it('keeps a gap between the marks when asked, so the two sides are separate stretches', async () => {
+    const map = await fiveAndSelect(2);
     await userEvent.click(screen.getByRole('button', { name: 'Section starts here' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
     await userEvent.click(screen.getByRole('button', { name: 'Section ends here' }));
-    expect(sectionGroup()).toHaveTextContent('Section: points 3 to 3 (1 point)');
     await userEvent.click(screen.getByRole('checkbox', { name: /keep a gap/ }));
 
     await userEvent.click(screen.getByRole('button', { name: 'Discard section' }));
@@ -764,8 +769,30 @@ describe('discarding a section, with undo (AV-1105)', () => {
     expect(draft().points.map((p) => p.segmentIndex)).toEqual([0, 0, 1, 1]);
     expect(stretches()).toBe('2');
     expect(routeFeatures(map)).toHaveLength(2);
-    expect(within(editor()).getByRole('status')).toHaveTextContent(/A gap was kept/);
+    expect(within(editor()).getByRole('status')).toHaveTextContent(/with a gap between them/);
   });
+
+  it('sets sections aside and discards them all at once, which one Undo takes back', async () => {
+    const map = await fiveAndSelect(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Section starts here' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Section ends here' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add another section' }));
+    expect(sectionGroup()).toHaveTextContent('1 more section set aside: 1 points in all to discard');
+    // The second starts at the first's end mark, which both keep.
+    await userEvent.click(screen.getByRole('button', { name: 'Section starts here' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Section ends here' }));
+    expect(lapFeatures(map)).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Discard 2 sections' }));
+    expect(draft().points.map((p) => p.id)).toEqual(['p0', 'p2', 'p4']);
+    expect(within(editor()).getByRole('status')).toHaveTextContent(/Discarded 2 points from 2 sections/);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Undo last edit' }));
+    expect(draft().points).toHaveLength(5);
+  }, 20_000);
 
   it('takes a discard back with Undo, and Undo is only offered when there is something to take back', async () => {
     await fiveAndSelect(1);
@@ -773,10 +800,9 @@ describe('discarding a section, with undo (AV-1105)', () => {
     for (let i = 0; i < 4; i += 1) await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
     await userEvent.click(screen.getByRole('button', { name: 'Section ends here' }));
     await userEvent.click(screen.getByRole('button', { name: 'Discard section' }));
-    // The whole track: an empty draft, not a crash.
-    expect(draft().points).toEqual([]);
-    expect(editor()).toHaveTextContent('No points yet');
-    expect(within(editor()).getByRole('status')).toHaveTextContent(/Discarded 5 points.*Nothing was on the other side/);
+    // The whole track marked: its two ends stay.
+    expect(draft().points.map((p) => p.id)).toEqual(['p0', 'p4']);
+    expect(within(editor()).getByRole('status')).toHaveTextContent(/Discarded 3 points/);
 
     await userEvent.click(screen.getByRole('button', { name: 'Undo last edit' }));
     expect(draft().points).toHaveLength(5);
@@ -789,23 +815,14 @@ describe('discarding a section, with undo (AV-1105)', () => {
     // Sixteen presses and clicks: longer than the default budget on a loaded machine.
   }, 20_000);
 
-  it('discards from the start and from the end without anything to join', async () => {
+  it('refuses a section with nothing between its marks, and changes nothing', async () => {
     await fiveAndSelect(1);
     await userEvent.click(screen.getByRole('button', { name: 'Section starts here' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
     await userEvent.click(screen.getByRole('button', { name: 'Section ends here' }));
     await userEvent.click(screen.getByRole('button', { name: 'Discard section' }));
-    expect(draft().points.map((p) => p.id)).toEqual(['p2', 'p3', 'p4']);
-
-    // Now the last two of what is left: select the second, mark, then the last.
-    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Section starts here' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Section ends here' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Discard section' }));
-    expect(draft().points.map((p) => p.id)).toEqual(['p2']);
-    expect(stretches()).toBe('1');
+    expect(draft().points).toHaveLength(5);
+    expect(within(editor()).getByRole('status')).toHaveTextContent('There are no points between the marked ends to discard.');
   });
 
   it('joins and splits stretches from the selected point', async () => {
@@ -895,16 +912,16 @@ describe('undo and the live selection; one-point sections (AV-1105, review)', ()
     press(map, 43.01, -8);
     await userEvent.click(screen.getByRole('radio', { name: /moves the selected point/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Remove point' }));
-    expect(screen.getByRole('radio', { name: /adds a point/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /selects the nearest point/ })).toBeChecked();
 
     await userEvent.click(screen.getByRole('button', { name: 'Undo last edit' }));
 
     // The point is back; the selection and its move mode are not.
     expect(draft().points).toHaveLength(2);
     expect(editor()).toHaveTextContent('No point selected (2 in the track)');
-    expect(screen.getByRole('radio', { name: /adds a point/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /selects the nearest point/ })).toBeChecked();
     press(map, 50, -1);
-    expect(draft().points).toHaveLength(3);
+    expect(draft().points).toHaveLength(2);
     expect(draft().points[1]).toMatchObject({ lat: 43.01, lon: -8 });
   });
 
@@ -972,6 +989,10 @@ describe('appending another track (AV-1106)', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Edit this track' }));
     expect(editor()).toBeInTheDocument();
+    // Editing selects by default; a point is added only once adding is chosen.
+    press(map, 47, 8);
+    expect(draft().points).toHaveLength(before);
+    await userEvent.click(screen.getByRole('radio', { name: /adds a point/ }));
     press(map, 47, 8);
     expect(draft().points).toHaveLength(before + 1);
   });
@@ -1241,41 +1262,20 @@ describe('handles on a long track (AV-1108)', () => {
     counters: { point: n, source: 0 },
   });
 
-  it('draws every handle up to the limit', async () => {
-    act(() => useRouteDraftStore.getState().setDraft(long(ALL_HANDLES_LIMIT)));
-    window.location.hash = '#/route-builder';
-    render(<App />);
-    const map = await readyMap();
-    expect(pointFeatures(map)).toHaveLength(ALL_HANDLES_LIMIT);
-  });
-
-  it('keeps only the selected point, stretch ends and section ends beyond it', async () => {
+  it('draws a handle on every point, however long the track', async () => {
     act(() => useRouteDraftStore.getState().setDraft(long(10_000, 5_000)));
     window.location.hash = '#/route-builder';
     render(<App />);
     const map = await readyMap();
-    // Two stretches: their four ends.
-    expect(pointFeatures(map).map((f) => f.properties.id)).toEqual(['p0', 'p4999', 'p5000', 'p9999']);
+    expect(pointFeatures(map)).toHaveLength(10_000);
+  });
 
-    // Select the last point, step back, and mark a section: those points get handles.
-    await userEvent.click(screen.getByRole('button', { name: 'Previous point' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Previous point' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Section starts here' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Previous point' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Section ends here' }));
-    const ids = pointFeatures(map).map((f) => f.properties.id);
-    expect(ids).toEqual(['p0', 'p4999', 'p5000', 'p9997', 'p9998', 'p9999']);
-    expect(pointFeatures(map).find((f) => f.properties.id === 'p9997')!.properties.selected).toBe(true);
-    expect(pointFeatures(map).filter((f) => f.properties.inSection).map((f) => f.properties.id)).toEqual(['p9997', 'p9998']);
-  }, 20_000);
-
-  it('selects an interior point without a handle by pressing the route, and edits a section from there (review R1-C1)', async () => {
+  it('selects the nearest point by pressing the route, and edits a section from there (review R1-C1)', async () => {
     act(() => useRouteDraftStore.getState().setDraft(long(10_000)));
     window.location.hash = '#/route-builder';
     render(<App />);
     const map = await readyMap();
     const held = draft();
-    expect(pointFeatures(map).some((f) => f.properties.id === 'p5000')).toBe(false);
 
     // A press on the route line near point 5000: MapLibre reports the line
     // feature under the pointer, and the page picks the nearest point on it.
@@ -1290,16 +1290,18 @@ describe('handles on a long track (AV-1108)', () => {
     expect(draft()).toBe(held);
     expect(pointFeatures(map).find((f) => f.properties.id === 'p5000')!.properties.selected).toBe(true);
 
-    // And a section from there, two points long, discarded.
+    // And a section from there, three points long: the one between its marks discarded.
     await userEvent.click(screen.getByRole('button', { name: 'Section starts here' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
     await userEvent.click(screen.getByRole('button', { name: 'Next point' }));
     await userEvent.click(screen.getByRole('button', { name: 'Section ends here' }));
     await userEvent.click(screen.getByRole('button', { name: 'Discard section' }));
-    expect(draft().points).toHaveLength(9_998);
-    expect(draft().points.some((p) => p.id === 'p5000' || p.id === 'p5001')).toBe(false);
+    expect(draft().points).toHaveLength(9_999);
+    expect(draft().points.some((p) => p.id === 'p5001')).toBe(false);
+    expect(draft().points.some((p) => p.id === 'p5000')).toBe(true);
   }, 20_000);
 
-  it('keeps a press on the line adding a point on a short track, where every point has a handle', async () => {
+  it('adds no point on a press until adding is turned on', async () => {
     act(() => useRouteDraftStore.getState().setDraft(long(10)));
     window.location.hash = '#/route-builder';
     render(<App />);
@@ -1309,6 +1311,11 @@ describe('handles on a long track (AV-1108)', () => {
       options?.layers?.includes('activity-route-line')
         ? [{ geometry: { type: 'LineString', coordinates: line }, properties: { featureIndex: 0 } }]
         : []) as never);
+    act(() => map.emit('click', { point: { x: 0, y: 0 }, lngLat: { lng: -8, lat: 43.0005 } }));
+    expect(draft().points).toHaveLength(10);
+    expect(editor()).toHaveTextContent('Selected: point 6 of 10');
+
+    await userEvent.click(screen.getByRole('radio', { name: /adds a point/ }));
     act(() => map.emit('click', { point: { x: 0, y: 0 }, lngLat: { lng: -8, lat: 43.0005 } }));
     expect(draft().points).toHaveLength(11);
   });

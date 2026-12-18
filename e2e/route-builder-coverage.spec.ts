@@ -128,7 +128,7 @@ test('the whole journey: viewer, custom track, edit, discard, append, export (AV
   await move.getByRole('button', { name: 'Move point' }).click();
   await expect(move.getByLabel('Latitude')).toHaveValue('51.53');
 
-  // A section of three, marked from the start and discarded.
+  // A section of three, marked from the start: the point between its marks discarded.
   await editor.getByRole('button', { name: 'Deselect' }).click();
   await editor.getByRole('button', { name: 'Next point' }).click();
   await editor.getByRole('button', { name: 'Next point' }).click();
@@ -138,8 +138,8 @@ test('the whole journey: viewer, custom track, edit, discard, append, export (AV
   await editor.getByRole('button', { name: 'Section ends here' }).click();
   await expect(editor.getByRole('group', { name: 'Section' })).toContainText('Section: points 2 to 4 (3 points)');
   await editor.getByRole('button', { name: 'Discard section' }).click();
-  await expect(editor.getByRole('status').first()).toContainText(/Discarded 3 points/);
-  expect(await pointsIn(page)).toBe(copied + 1 - 3);
+  await expect(editor.getByRole('status').first()).toContainText(/Discarded 1 point\./);
+  expect(await pointsIn(page)).toBe(copied + 1 - 1);
 
   // Another track appended, far away, joined on request.
   await page.getByTestId('track-input').setInputFiles(TCX_PATH);
@@ -236,11 +236,13 @@ test('from a blank track, by keyboard alone (AV-1108)', async ({ page }) => {
   await page.keyboard.press('Enter');
   await tabTo(page, 'Next point', { backwards: true });
   await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
   await tabTo(page, 'Section ends here');
   await page.keyboard.press('Enter');
   await tabTo(page, 'Discard section');
   await page.keyboard.press('Enter');
-  await expect(track).toContainText(/Points\s*1/);
+  // Points 1 to 3 marked: the marks stay, point 2 goes.
+  await expect(track).toContainText(/Points\s*2/);
 
     await expectNothingSent(page, requests, ['planned-track']);
 });
@@ -405,7 +407,7 @@ test('a long track stays quick to append, edit, discard and export (AV-1108)', a
     for (let i = 0; i < 3; i += 1) await editor.getByRole('button', { name: 'Previous point' }).click();
     await editor.getByRole('button', { name: 'Section ends here' }).click();
     await editor.getByRole('button', { name: 'Discard section' }).click();
-    await expect(track).toContainText(/Points\s*14400/);
+    await expect(track).toContainText(/Points\s*14402/);
   });
   const undo = await timed(async () => {
     await editor.getByRole('button', { name: 'Undo last edit' }).click();
@@ -427,15 +429,15 @@ test('a long track stays quick to append, edit, discard and export (AV-1108)', a
   // for a parallel run on a busy CI runner, so they catch only a step that has
   // become catastrophically slow (a quadratic, a re-read of the file). The
   // causes of the 1.2 s an edit once took are pinned deterministically by unit
-  // tests instead: one preview per edit, and handles only where they matter.
+  // tests instead: one preview per edit.
   expect(append).toBeLessThan(30_000);
   expect(edit).toBeLessThan(5_000);
   expect(discard).toBeLessThan(10_000);
   expect(undo).toBeLessThan(5_000);
   expect(exported).toBeLessThan(15_000);
 
-  // Above the handle limit most points have no handle, so a press on the drawn
-  // line selects the nearest point instead of adding one (review R1-C1). The
+  // A press on the drawn line selects the nearest point rather than adding
+  // one: adding is a mode the reader turns on (review R1-C1). The
   // ride is a circle, so its westmost pixel is a known place on it, at
   // longitude -0.15 and latitude 51.5 — far from any handle. The real map
   // reports the tile's clipped, simplified geometry under the pointer; the

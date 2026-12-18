@@ -5,6 +5,7 @@ import {
   appendImportedRoute,
   createBlankDraft,
   discardSection,
+  discardSections,
   draftFromActivity,
   joinBefore,
   movePoint,
@@ -66,6 +67,8 @@ interface RouteDraftState {
   movePoint: (id: string, place: DraftPlace) => DraftResult<RouteDraft>;
   /** AV-1105. Takes a section out, joining the cut or keeping it as a gap. */
   discardSection: (section: DraftSection, options?: DiscardOptions) => DraftResult<RouteDraft>;
+  /** Takes several sections out as one edit, so one Undo brings them all back. */
+  discardSections: (sections: readonly DraftSection[], options?: DiscardOptions) => DraftResult<RouteDraft>;
   /** AV-1105. Joins the stretch beginning at this point to the one before it. */
   joinBefore: (id: string) => DraftResult<RouteDraft>;
   /** AV-1105. Starts a new stretch at this point. */
@@ -115,6 +118,7 @@ export const useRouteDraftStore = create<RouteDraftState>((set, get) => {
     removePoint: (id) => edit((draft) => removePoint(draft, id)),
     movePoint: (id, place) => edit((draft) => movePoint(draft, id, place)),
     discardSection: (section, options) => edit((draft) => discardSection(draft, section, options)),
+    discardSections: (sections, options) => edit((draft) => discardSections(draft, sections, options)),
     joinBefore: (id) => edit((draft) => joinBefore(draft, id)),
     splitBefore: (id) => edit((draft) => splitBefore(draft, id)),
 

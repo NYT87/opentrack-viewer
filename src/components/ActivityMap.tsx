@@ -194,6 +194,8 @@ export interface ActivityMapProps {
   lapRoute?: RouteGeometry;
   /** Marker for the hovered/selected point (AV-602). */
   marker: FeatureCollection<Point, { index: number }>;
+  /** Centres the map here, keeping the zoom, each time a new place is given. */
+  centerOn?: { lat: number; lon: number };
   basemapEnabled: boolean;
   /**
    * Inline basemap style. Inline (rather than a URL) so its layers' visibility
@@ -284,6 +286,7 @@ export function ActivityMap({
   focusRoute,
   lapRoute,
   marker,
+  centerOn,
   basemapEnabled,
   basemapStyle = DEFAULT_BASEMAP_STYLE,
   onRouteHover,
@@ -719,6 +722,12 @@ export function ActivityMap({
     }
   }, [marker, isStyleReady]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isStyleReady || !centerOn) return;
+    map.easeTo({ center: [centerOn.lon, centerOn.lat], duration: 300 });
+  }, [centerOn, isStyleReady]);
+
   // AV-1104. Push the editable points, and hand presses on them and on the
   // map to the page. A press on a point is not also a press on the map: the
   // map-level handler steps aside when a draft point is under the pointer.
@@ -790,8 +799,13 @@ export function ActivityMap({
     if (!map || !isStyleReady || (!onPointClick && !onMapClick)) return;
 
     const handlePointClick = (event: MapMouseEvent) => {
-      const feature = map.queryRenderedFeatures(event.point, { layers: [EDIT_POINT_LAYER] })[0];
-      const id = feature?.properties?.id;
+      // Handles overlap when zoomed out: the one nearest the press, not the one drawn on top.
+      const features = map.queryRenderedFeatures(event.point, { layers: [EDIT_POINT_LAYER] });
+      const nearest = nearestCoordinateIndex(
+        features.map((f) => (f.geometry?.type === 'Point' ? f.geometry.coordinates : [Infinity, Infinity])),
+        [wrapLongitude(event.lngLat.lng), event.lngLat.lat],
+      );
+      const id = features[nearest ?? 0]?.properties?.id;
       if (typeof id === 'string') onPointClick?.(id);
     };
     const handleMapClick = (event: MapMouseEvent) => {
@@ -883,7 +897,7 @@ export function ActivityMap({
  * Brings a longitude from a repeated world back into [-180, 180]. One already
  * there is returned as it is, so the arithmetic cannot nudge a real coordinate.
  */
-function wrapLongitude(lng: number): number {
+export function wrapLongitude(lng: number): number {
   if (lng >= -180 && lng <= 180) return lng;
   return ((((lng + 180) % 360) + 360) % 360) - 180;
 }

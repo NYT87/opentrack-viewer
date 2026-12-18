@@ -582,6 +582,79 @@ export function discardSection(
   return ok({ ...draft, points });
 }
 
+/**
+ * Index ranges of several sections, overlapping or touching ones merged, in
+ * draft order: what removing all of them at once takes out.
+ */
+export function mergedSectionBounds(
+  draft: RouteDraft,
+  sections: readonly DraftSection[],
+): DraftResult<{ start: number; end: number }[]> {
+  const ranges: { start: number; end: number }[] = [];
+  for (const section of sections) {
+    const bounds = sectionBounds(draft, section);
+    if (!bounds.ok) return bounds as unknown as DraftResult<{ start: number; end: number }[]>;
+    ranges.push(bounds.value);
+  }
+  ranges.sort((a, b) => a.start - b.start);
+  const merged: { start: number; end: number }[] = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && range.start <= last.end + 1) last.end = Math.max(last.end, range.end);
+    else merged.push({ ...range });
+  }
+  return ok(merged);
+}
+
+/**
+ * The runs of points that discarding these sections removes: what lies
+ * strictly between each section's marked ends. The marked points themselves
+ * stay, so the cut joins them; a mark of one section inside another is kept too.
+ */
+export function discardRuns(
+  draft: RouteDraft,
+  sections: readonly DraftSection[],
+): DraftResult<{ start: number; end: number }[]> {
+  const merged = mergedSectionBounds(draft, sections);
+  if (!merged.ok) return merged;
+  const marked = new Set(sections.flatMap((section) => [section.fromId, section.toId]));
+  const runs: { start: number; end: number }[] = [];
+  for (const range of merged.value) {
+    for (let index = range.start + 1; index < range.end; index += 1) {
+      if (marked.has(draft.points[index]!.id)) continue;
+      const last = runs[runs.length - 1];
+      if (last && last.end === index - 1) last.end = index;
+      else runs.push({ start: index, end: index });
+    }
+  }
+  return ok(runs);
+}
+
+/**
+ * Takes the points between each section's marked ends out as one edit. The
+ * marked points stay and the cut between them is joined, or kept as a gap
+ * when asked. A section with nothing between its marks is refused.
+ */
+export function discardSections(
+  draft: RouteDraft,
+  sections: readonly DraftSection[],
+  options: DiscardOptions = {},
+): DraftResult<RouteDraft> {
+  const runs = discardRuns(draft, sections);
+  if (!runs.ok) return runs as unknown as DraftResult<RouteDraft>;
+  if (runs.value.length === 0) {
+    return fail('invalid_range', 'There are no points between the marked ends to discard.');
+  }
+  // Last first, so the runs still to cut keep their points.
+  let result = draft;
+  for (const { start, end } of [...runs.value].reverse()) {
+    const cut = discardSection(result, { fromId: draft.points[start]!.id, toId: draft.points[end]!.id }, options);
+    if (!cut.ok) return cut;
+    result = cut.value;
+  }
+  return ok(result);
+}
+
 /** Joins the stretch that begins at this point to the one before it. */
 export function joinBefore(draft: RouteDraft, id: string): DraftResult<RouteDraft> {
   const at = indexOfPoint(draft, id);

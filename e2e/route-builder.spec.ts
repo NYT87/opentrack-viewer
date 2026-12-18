@@ -219,21 +219,23 @@ test('cuts a section out of the track, shows it first, and takes it back (AV-110
   const track = page.getByRole('region', { name: 'Planned track' });
   await expect(track).toContainText(/Points\s*4/);
 
-  // Points 2 and 3 become the section; it is named before it is cut.
+  // Points 2 to 4 become the section; it is named before it is cut, and only
+  // point 3, between its marks, goes.
   await page.getByRole('button', { name: 'Deselect' }).click();
   await page.getByRole('button', { name: 'Next point' }).click();
   await page.getByRole('button', { name: 'Next point' }).click();
   await page.getByRole('button', { name: 'Section starts here' }).click();
   await page.getByRole('button', { name: 'Next point' }).click();
+  await page.getByRole('button', { name: 'Next point' }).click();
   await page.getByRole('button', { name: 'Section ends here' }).click();
   const section = page.getByRole('group', { name: 'Section' });
-  await expect(section).toContainText('Section: points 2 to 3 (2 points), shown on the map');
+  await expect(section).toContainText('Section: points 2 to 4 (3 points), shown on the map');
 
   await page.getByRole('button', { name: 'Discard section' }).click();
-  await expect(track).toContainText(/Points\s*2/);
+  await expect(track).toContainText(/Points\s*3/);
   await expect(track).toContainText(/Stretches\s*1/);
   await expect(page.getByRole('region', { name: 'Edit points' }).getByRole('status')).toContainText(
-    /Discarded 2 points/,
+    /Discarded 1 point\./,
   );
 
   await page.getByRole('button', { name: 'Undo last edit' }).click();

@@ -11,6 +11,8 @@ export interface ElevationProfileProps {
   emptyText: string;
   /** The point under the cursor (a point index of `activity`), or undefined when it leaves. */
   onHoverPoint?: (pointIndex: number | undefined) => void;
+  /** A point clicked (or chosen with the keyboard) on the chart. */
+  onSelectPoint?: (pointIndex: number | undefined) => void;
   /** A cursor set from outside; the chart's own hover or keyboard cursor is used when it is left out. */
   activePointIndex?: number;
 }
@@ -22,7 +24,7 @@ export interface ElevationProfileProps {
  * profile: `emptyText` says so instead of drawing a flat line. Only what the activity holds is charted;
  * nothing is looked up online.
  */
-export function ElevationProfile({ activity, units = 'metric', emptyText, onHoverPoint, activePointIndex }: ElevationProfileProps) {
+export function ElevationProfile({ activity, units = 'metric', emptyText, onHoverPoint, onSelectPoint, activePointIndex }: ElevationProfileProps) {
   // Kept with its activity: an edit or a new pick makes it another track, and the old index means nothing on it.
   const [cursor, setCursor] = useState<{ activity: Activity; index: number }>();
   const hovered = cursor?.activity === activity ? cursor.index : undefined;
@@ -56,7 +58,7 @@ export function ElevationProfile({ activity, units = 'metric', emptyText, onHove
       <p className="visually-hidden">
         Elevation profile: {figures.map(([label, value]) => `${label.toLowerCase()} ${value}`).join(', ')}.
       </p>
-      <ActivityChart series={series} units={units} activePointIndex={activePointIndex ?? hovered} onHoverPoint={hover} />
+      <ActivityChart series={series} units={units} activePointIndex={activePointIndex ?? hovered} onHoverPoint={hover} onSelectPoint={onSelectPoint} />
       {/* Read once, as the sentence above. */}
       <dl className="summary__grid summary__grid--inline" aria-hidden="true">
         {figures.map(([label, value]) => (
