@@ -3,11 +3,13 @@ import { readFixture } from '../test/helpers/fixtures';
 import {
   EMPTY_PROJECT,
   addLayer,
+  addPointFeature,
   addSource,
   allLines,
   deleteFeatures,
   deleteSource,
   renameSource,
+  splitLineAt,
   splitTracks,
   exportKml,
   joinTracks,
@@ -137,5 +139,30 @@ describe('KML layers', () => {
     expect(renamed.layers[0]!.source).toBe('Rides');
     expect(renameSource(p, p.sources[0]!, ' ')).toBe(p);
     expect(renameSource(p, p.sources[0]!, p.sources[1]!)).toBe(p);
+  });
+});
+
+describe('a point placed by hand', () => {
+  it('goes into the chosen layer, and is written as a KML point that opens again', () => {
+    const p = addPointFeature(twoFiles(), { layerId: twoFiles().layers[0]!.id }, 'Camp & café', [1.5, 2.5]);
+    const point = p.layers[0]!.features.at(-1)!;
+    expect(point).toMatchObject({ geom: 'Point', name: 'Camp & café', coords: [[1.5, 2.5]] });
+    const reopened = openKml(EMPTY_PROJECT, exportKml(p), 'out.kml').project;
+    expect(reopened.layers.flatMap((l) => l.features).find((f) => f.name === 'Camp & café')).toMatchObject({ geom: 'Point', coords: [[1.5, 2.5]] });
+  });
+});
+
+describe('splitting a line where it was pressed', () => {
+  it('replaces it with two halves in its place, the first keeping its id', () => {
+    const p = twoFiles();
+    const { feature, layer } = allLines(p)[0]!;
+    const mid = feature.coords![Math.floor(feature.coords!.length / 2)]!;
+    const next = splitLineAt(p, feature.id, mid);
+    const halves = next.layers.find((l) => l.id === layer.id)!.features.filter((f) => f.name.startsWith(feature.name));
+    expect(halves.map((f) => f.name)).toEqual([`${feature.name} (1)`, `${feature.name} (2)`]);
+    expect(halves[0]!.id).toBe(feature.id);
+    expect(halves[0]!.coords!.at(-1)).toEqual(halves[1]!.coords![0]);
+    expect(halves.every((f) => f.xml === undefined)).toBe(true);
+    expect(splitLineAt(p, feature.id, feature.coords![0]!)).toBe(p);
   });
 });

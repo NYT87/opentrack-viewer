@@ -1234,6 +1234,8 @@ input[type='color']:focus-visible {
 .editor__fields { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; }
 .editor__field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .editor__field input { width: 10ch; max-width: 100%; }
+/* A field for free text, such as a name: as wide as there is room for. */
+.editor__field--wide input { width: 100%; }
 .editor__modes { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .editor__mode { display: inline-flex; align-items: center; gap: 6px; }
 .editor__status { margin: 0; font-size: 13px; color: var(--text-muted); }
@@ -1914,6 +1916,8 @@ input[type='range'].privacy-trim__handle { appearance: none; -webkit-appearance:
 .kml-row__order { font-weight: 700; }
 .kml-row__swatch { width: 12px; height: 12px; border-radius: 2px; flex: none; }
 .kml-tol { width: 4.5em; }
+/* The point pressed on the map. */
+.kml-row--highlight { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 /* A row's buttons sit at its right edge, so file and layer deletes line up. */
 .kml-row__end { margin-left: auto; }
 .kml-file { margin-bottom: 8px; }

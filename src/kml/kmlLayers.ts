@@ -1,6 +1,6 @@
 import { ActivityError } from '../domain/errors';
 import { assertXmlInput, assertXmlStructure } from '../parsers/limits';
-import { joinPieces, splitCommon, type KmlCoord } from './kmlGeometry';
+import { cutLine, joinPieces, splitCommon, type KmlCoord } from './kmlGeometry';
 
 /**
  * The KML layers page's model: the folders of every KML file opened, as
@@ -166,6 +166,24 @@ const withSource = (project: KmlProject, source: string): KmlProject =>
 const dropEmptied = (before: KmlLayer[], after: KmlLayer[]) =>
   after.filter((l, i) => l.features.length > 0 || before[i]!.features.length === 0);
 
+/**
+ * A track file (GPX, TCX, FIT…) added as a file of its own with one layer, a
+ * line per recorded segment. `lines` are KML coordinates, `[lon, lat, ele?]`.
+ */
+export function addTrackFile(project: KmlProject, fileName: string, name: string, lines: KmlCoord[][]): KmlProject {
+  let nextId = project.nextId;
+  const drawn = lines.filter((coords) => coords.length >= 2);
+  const source = `${fileName} · ${name}`;
+  const layer: KmlLayer = {
+    id: nextId++,
+    name,
+    source,
+    open: true,
+    features: drawn.map((coords, i) => ({ id: nextId++, geom: 'Line', coords, name: drawn.length > 1 ? `${name} (${i + 1})` : name })),
+  };
+  return withSource({ ...project, nextId, files: project.files + 1, layers: [...project.layers, layer] }, source);
+}
+
 /** A new, empty group at the end of the list, named "New group N". */
 export function addSource(project: KmlProject): KmlProject {
   let n = 1;
@@ -259,6 +277,30 @@ export function splitTracks(project: KmlProject, ids: number[], target: MoveTarg
   return { project: next, pieces: pieces.length };
 }
 
+/** A point placed by hand, `[lon, lat]`, added to `target` (a new layer is "My points"). */
+export function addPointFeature(project: KmlProject, target: MoveTarget, name: string, at: KmlCoord): KmlProject {
+  const point: KmlFeature = { id: project.nextId, geom: 'Point', coords: [at], name };
+  return addFeatures({ ...project, nextId: project.nextId + 1 }, target, 'My points', [point]);
+}
+
+/**
+ * Splits a line in two where `at` falls on it, in its own layer: the first half
+ * keeps its id, the second takes a new one. Unchanged when `at` is at an end.
+ */
+export function splitLineAt(project: KmlProject, id: number, at: KmlCoord): KmlProject {
+  let nextId = project.nextId;
+  const layers = project.layers.map((l) => {
+    const i = l.features.findIndex((f) => f.id === id && f.geom === 'Line');
+    const f = l.features[i];
+    const halves = f?.coords && cutLine(f.coords, at);
+    if (!f || !halves) return l;
+    // The file's own placemark no longer matches either half, so neither keeps it.
+    const pieces: KmlFeature[] = halves.map((coords, k) => ({ id: k === 0 ? f.id : nextId++, geom: 'Line', coords, name: `${f.name} (${k + 1})`, hidden: f.hidden }));
+    return { ...l, features: [...l.features.slice(0, i), ...pieces, ...l.features.slice(i + 1)] };
+  });
+  return nextId === project.nextId ? project : { ...project, layers, nextId };
+}
+
 /** Joins the selected lines, in the order picked, into one track added to `target` (a new layer is "My tracks"). */
 export function joinTracks(project: KmlProject, ids: number[], target: MoveTarget, name = 'My track'): KmlProject {
   const coords = joinPieces(ids.map((id) => lineCoords(project, id)));
@@ -272,8 +314,10 @@ export function exportKml(project: KmlProject, name = 'Merged'): string {
     .map((l) => {
       const placemarks = l.features.map((f) =>
         f.xml ??
-        `<Placemark><name>${escapeXml(f.name)}</name><Style><LineStyle><color>${kmlColor(lineColor(f.id))}</color><width>4</width></LineStyle></Style>` +
-          `<LineString><tessellate>1</tessellate><coordinates>${f.coords!.map((c) => c.join(',')).join(' ')}</coordinates></LineString></Placemark>`,
+        (f.geom === 'Point'
+          ? `<Placemark><name>${escapeXml(f.name)}</name><Point><coordinates>${f.coords![0]!.join(',')}</coordinates></Point></Placemark>`
+          : `<Placemark><name>${escapeXml(f.name)}</name><Style><LineStyle><color>${kmlColor(lineColor(f.id))}</color><width>4</width></LineStyle></Style>` +
+          `<LineString><tessellate>1</tessellate><coordinates>${f.coords!.map((c) => c.join(',')).join(' ')}</coordinates></LineString></Placemark>`),
       );
       return `<Folder><name>${escapeXml(l.name)}</name>\n${placemarks.join('\n')}\n</Folder>`;
     })

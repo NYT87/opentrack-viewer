@@ -81,6 +81,32 @@ function splitAt(pieces: Line[], c: KmlCoord, proj: (p: KmlCoord) => XY, tol: nu
   return q;
 }
 
+/**
+ * Cuts every piece where another piece ends on its middle: a route that leaves
+ * a road at C and rejoins it at D, sharing no road between, still splits that
+ * road into before C, C to D, and after D, so each stretch can be chosen.
+ */
+function cutAtEnds(pieces: Line[], proj: (p: KmlCoord) => XY, tol: number) {
+  const ends = pieces.flatMap((p) => [p.coords[0]!, p.coords[p.coords.length - 1]!]);
+  for (const e of ends) {
+    const exy = proj(e);
+    // The nearest piece this end lies inside; the piece it ends is near its own end, and left alone.
+    let best: { li: number; si: number; t: number; d: number } | undefined;
+    pieces.forEach((ln, li) => {
+      const n = nearest(exy, [ln], tol);
+      if (n.d > tol || (best && best.d <= n.d)) return;
+      const q = proj(lerp(ln.coords[n.si]!, ln.coords[n.si + 1]!, n.t));
+      const near = (a: XY) => Math.hypot(q[0] - a[0], q[1] - a[1]) < tol;
+      if (!near(ln.xy[0]!) && !near(ln.xy[ln.xy.length - 1]!)) best = { li, si: n.si, t: n.t, d: n.d };
+    });
+    if (!best) continue;
+    const { li, si, t } = best;
+    const ln = pieces[li]!;
+    const q = lerp(ln.coords[si]!, ln.coords[si + 1]!, t);
+    pieces.splice(li, 1, mkLine(ln.coords.slice(0, si + 1).concat([q]), proj), mkLine([q].concat(ln.coords.slice(si + 1)), proj));
+  }
+}
+
 function runs(flags: boolean[]) {
   const out: { s: number; e: number; shared: boolean }[] = [];
   flags.forEach((f, i) => {
@@ -130,6 +156,7 @@ export function splitCommon(tracks: KmlCoord[][], tol = 20, minShared = 150): Tr
     if (flags[T.length - 1]) splitAt(pieces, T[T.length - 1]!, proj, tol);
     for (const s of fresh) pieces.push(mkLine(s, proj));
   }
+  cutAtEnds(pieces, proj, tol);
 
   const originals = tracks.map((t) => mkLine(t, proj));
   return pieces.map((p) => {
@@ -137,6 +164,24 @@ export function splitCommon(tracks: KmlCoord[][], tol = 20, minShared = 150): Tr
     const sources = originals.flatMap((o, i) => (nearest(mid, [o], tol).d <= tol ? [i] : []));
     return { coords: p.coords, sources };
   });
+}
+
+/**
+ * Cuts a line in two at the place on it nearest `at`, both halves sharing the
+ * cut point. Nothing to cut (undefined) when that place is within `minEnd` m
+ * of either end.
+ */
+export function cutLine(coords: KmlCoord[], at: KmlCoord, minEnd = 1): [KmlCoord[], KmlCoord[]] | undefined {
+  if (coords.length < 2) return undefined;
+  const proj = makeProj(coords[0]![1]!);
+  const ln = mkLine(coords, proj);
+  const n = nearest(proj(at), [ln], Infinity);
+  if (n.li < 0) return undefined;
+  const q = lerp(coords[n.si]!, coords[n.si + 1]!, n.t);
+  const qxy = proj(q);
+  const far = (p: XY) => Math.hypot(qxy[0] - p[0], qxy[1] - p[1]) >= minEnd;
+  if (!far(ln.xy[0]!) || !far(ln.xy[ln.xy.length - 1]!)) return undefined;
+  return [coords.slice(0, n.si + 1).concat([q]), [q].concat(coords.slice(n.si + 1))];
 }
 
 /** Chains pieces in the given order, flipping each one so its ends meet. */

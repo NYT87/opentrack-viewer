@@ -1,6 +1,6 @@
 import { computeStreams, type Activity, type ActivityPoint } from '../domain/activity';
 import { withDerivedStats } from '../domain/stats';
-import { joinPieces } from './kmlGeometry';
+import { joinPieces, type KmlCoord } from './kmlGeometry';
 import { allLines, type KmlProject } from './kmlLayers';
 
 /** What the Route Builder's source list shows for a track that came from the KML layers page (AV-1504). */
@@ -31,4 +31,18 @@ export function pickedLinesToActivity(project: KmlProject, ids: number[]): Activ
     streams: computeStreams(points),
     warnings: [],
   });
+}
+
+/** An activity's located points as KML lines, one per recorded segment: `[lon, lat]`, with elevation when known. */
+export function activityToKmlLines(activity: Activity): KmlCoord[][] {
+  const lines: KmlCoord[][] = [];
+  let segment: number | undefined;
+  for (const p of activity.points) {
+    if (p.lat === undefined || p.lon === undefined || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+    const coord = p.elevationMeters === undefined ? [p.lon, p.lat] : [p.lon, p.lat, p.elevationMeters];
+    if (lines.length === 0 || (p.segmentIndex ?? 0) !== segment) lines.push([coord]);
+    else lines[lines.length - 1]!.push(coord);
+    segment = p.segmentIndex ?? 0;
+  }
+  return lines;
 }

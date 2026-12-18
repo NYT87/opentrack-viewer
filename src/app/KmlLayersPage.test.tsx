@@ -126,6 +126,55 @@ describe('KML layers page', () => {
     expect(screen.getByRole('button', { name: 'Delete a' })).toHaveFocus();
   });
 
+  it('highlights a point pressed on the map in the list, and adds a named point where the map is right-clicked', async () => {
+    render(<App />);
+    const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>F</name>${['a', 'b'].map((n) => `<Placemark><name>${n}</name><Point><coordinates>1,2</coordinates></Point></Placemark>`).join('')}</Folder></Document></kml>`;
+    await userEvent.upload(screen.getByTestId('kml-input'), new File([kml], 'p.kml', { type: 'application/vnd.google-earth.kml+xml' }));
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    const row = (name: string) => screen.getByText(name, { selector: '.kml-row__name' }).closest('li')!;
+
+    // Point b is feature 3 (the layer is 1, a is 2); its layer opens to show it.
+    act(() => map.emit('click', { features: [{ properties: { id: 3, name: 'b' }, geometry: { type: 'Point', coordinates: [1, 2] } }] }, 'kml-points'));
+    expect(row('b')).toHaveAttribute('aria-current', 'true');
+    expect(row('a')).not.toHaveAttribute('aria-current');
+
+    act(() => map.emit('contextmenu', { lngLat: { lng: 5, lat: 6 }, preventDefault: () => {} }));
+    const dialog = screen.getByRole('dialog', { name: 'Add a point' });
+    await userEvent.clear(within(dialog).getByRole('textbox', { name: 'Name' }));
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'Camp');
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Add it to' }), 'F');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add point' }));
+
+    expect(screen.queryByRole('dialog', { name: 'Add a point' })).not.toBeInTheDocument();
+    expect(row('Camp')).toHaveAttribute('aria-current', 'true');
+    expect(within(row('Camp').closest('ul')!).getByText('a')).toBeInTheDocument();
+    await waitFor(() =>
+      expect((map.getSource('kml-features')?.data as { features: { geometry: { coordinates: number[] } }[] }).features.map((f) => f.geometry.coordinates)).toContainEqual([5, 6]),
+    );
+  });
+
+  it('splits a track where it is right-clicked', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml'));
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    const data = () => (map.getSource('kml-features')?.data as { features: { properties: { id: number }; geometry: { coordinates: number[][] } }[] }).features;
+    await waitFor(() => expect(data()).toHaveLength(1));
+    const [{ properties, geometry }] = data() as [ReturnType<typeof data>[number]];
+    const mid = geometry.coordinates[Math.floor(geometry.coordinates.length / 2)]!;
+
+    map.queryRenderedFeatures.mockReturnValue([{ properties: { id: properties.id } }]);
+    act(() => map.emit('contextmenu', { point: { x: 0, y: 0 }, lngLat: { lng: mid[0], lat: mid[1] }, preventDefault: () => {} }));
+    const dialog = screen.getByRole('dialog', { name: /^On / });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Split here' }));
+
+    await waitFor(() => expect(data()).toHaveLength(2));
+    expect(screen.getByRole('status', { name: 'Notes' })).toHaveTextContent(/in two/);
+  });
+
   it('ticks a layer with its items, and its items with it', async () => {
     render(<App />);
     await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml'));
@@ -169,6 +218,26 @@ describe('KML layers page', () => {
     expect(popups).toEqual([{ at: [1, 2], text: 'Summit' }]);
   });
 
+  it('adds a GPX file as a layer of its own, a line per segment that has one, beside a KML', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), [
+      fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml'),
+      fixtureFile('multi-track.gpx', 'application/gpx+xml'),
+    ]);
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    // The KML's one line and the GPX's two segments of two points; its third, one point, is no line.
+    await waitFor(() => expect((map.getSource('kml-features')?.data as { features: unknown[] }).features).toHaveLength(3));
+    expect(screen.getAllByRole('textbox', { name: 'Layer name' })).toHaveLength(2);
+  });
+
+  it('names a track file it cannot read', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('malformed.gpx', 'application/gpx+xml'));
+    expect(await screen.findByText(/malformed\.gpx could not be read/)).toBeInTheDocument();
+  });
+
   it('names a file it cannot read', async () => {
     render(<App />);
     await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('malformed.kml', 'application/vnd.google-earth.kml+xml'));
@@ -204,6 +273,9 @@ describe('KML layers page', () => {
       slider.focus();
       fireEvent.keyDown(slider, { key: 'End' });
       expect(markerAt(map)).toEqual([[0, 51.504]]);
+      // Choosing that point (Enter, as a click does) centres the map on it.
+      fireEvent.keyDown(slider, { key: 'Enter' });
+      expect(map.easeToCalls.at(-1)).toEqual({ center: [0, 51.504], duration: 300 });
       fireEvent.mouseLeave(slider);
       expect(markerAt(map)).toEqual([]);
 

@@ -9,6 +9,9 @@ import { Modal } from '../components/Modal';
 import {
   EMPTY_PROJECT,
   addLayer,
+  addPointFeature,
+  addTrackFile,
+  splitLineAt,
   addSource,
   allLines,
   deleteLayers,
@@ -26,10 +29,14 @@ import {
   type KmlFeature,
   type KmlLayer,
   type KmlProject,
+  type MoveTarget,
 } from '../kml/kmlLayers';
 import type { KmlCoord } from '../kml/kmlGeometry';
+import type { Activity } from '../domain/activity';
 import { isZip, readKmz } from '../kml/kmz';
-import { pickedLinesToActivity } from '../kml/kmlActivity';
+import { activityToKmlLines, pickedLinesToActivity } from '../kml/kmlActivity';
+import { parseActivityFile } from '../parsers';
+import { SUPPORTED_FORMATS } from '../parsers/detectFormat';
 import { draftFromActivity } from '../domain/routeDraft';
 import { useInteractionStore } from '../state/interactionStore';
 import { useRouteDraftStore } from '../state/routeDraftStore';
@@ -117,8 +124,14 @@ export function KmlLayersPage() {
   const [moveTarget, setMoveTarget] = useState('');
   /** Which action the target popup is open for. */
   const [picking, setPicking] = useState<keyof typeof PICK>();
+  /** The point pressed on the map, highlighted in the list. */
+  const [highlight, setHighlight] = useState<number>();
+  /** A place right-clicked on the map, while its name and layer are chosen. */
+  const [placing, setPlacing] = useState<{ at: [number, number]; name: string; line?: { id: number; name: string } }>();
   const mapRef = useRef<HTMLElement>(null);
   const [view, setView] = useState<{ key: number; box: [number, number, number, number] }>();
+  /** A place clicked on the elevation chart, for the map to centre on; a new array each click, so the same place centres again. */
+  const [centerOn, setCenterOn] = useState<[number, number]>();
 
   const latest = useRef(project);
   useEffect(() => {
@@ -160,13 +173,17 @@ export function KmlLayersPage() {
   const openFiles = async (files: File[]) => {
     // AV-1501 (TD-116). A KMZ (by name, or by its ZIP signature, so a KMZ saved as .kml still opens) is unpacked to its KML.
     const reads = await Promise.all(
-      files.map(async (file): Promise<{ text: string; others?: number; error?: string }> => {
+      files.map(async (file): Promise<{ text: string; others?: number; error?: string; activity?: Activity }> => {
         let kmz = false;
         try {
+          // Not KML: a track file (GPX, TCX, FIT…), read by the viewer's own parsers.
+          if (!/\.km[lz]$/i.test(file.name) && !isZip(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
+            return { text: '', activity: (await parseActivityFile(file)).activity };
+          }
           kmz = /\.kmz$/i.test(file.name) || isZip(new Uint8Array(await file.slice(0, 4).arrayBuffer()));
           return kmz ? await readKmz(file) : { text: await file.text() };
         } catch (error) {
-          return { text: '', error: kmz && error instanceof Error ? error.message : 'the file could not be read' };
+          return { text: '', error: (kmz || !/\.kml$/i.test(file.name)) && error instanceof Error ? error.message : 'the file could not be read' };
         }
       }),
     );
@@ -182,6 +199,13 @@ export function KmlLayersPage() {
         const read = reads[i]!;
         if (read.error !== undefined) throw new Error(read.error);
         const before = next.layers.length;
+        if (read.activity) {
+          const lines = activityToKmlLines(read.activity);
+          if (!lines.some((l) => l.length >= 2)) throw new Error('it has no track to draw');
+          next = addTrackFile(next, file.name, read.activity.metadata.name ?? file.name, lines);
+          for (const l of lines) for (const c of l) added.push(c);
+          return;
+        }
         const opened = openKml(next, read.text, file.name);
         if (read.others) refused.push(`${file.name}: its other files (images, icons, other KMLs) are not kept; it is saved as KML.`);
         next = opened.project;
@@ -206,6 +230,15 @@ export function KmlLayersPage() {
     setSelLines((s) => s.filter((x) => x !== l.features[i]!.id));
     commit(deleteFeatures(project, [l.features[i]!.id]));
   };
+
+  /** Opens the point's layer, so its row is there to highlight and scroll to. */
+  const showPoint = (id: number) => {
+    setHighlight(id);
+    setProject((p) => ({ ...p, layers: p.layers.map((l) => (!l.open && l.features.some((f) => f.id === id) ? { ...l, open: true } : l)) }));
+  };
+  useEffect(() => {
+    if (highlight !== undefined) document.querySelector(`[data-item="${highlight}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlight]);
 
   const toggleLine = (id: number) => setSelLines((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
@@ -252,6 +285,25 @@ export function KmlLayersPage() {
   // The chosen target, or the first file's new layer once the chosen one is gone (deleted, renamed).
   const targets = [...project.sources.flatMap((source) => [`new:${source}`, ...project.layers.filter((l) => l.source === source).map((l) => `layer:${l.id}`)]), NEW_FILE];
   const target = targets.includes(moveTarget) ? moveTarget : (targets[0] ?? '');
+  /** Where the chosen target is; a new group is made first, then filled like any other. */
+  const resolveChosen = (): [KmlProject, MoveTarget] => {
+    const base = target === NEW_FILE ? addSource(project) : project;
+    return [base, target === NEW_FILE ? { source: base.sources.at(-1)! }
+      : target.startsWith('new:') ? { source: target.slice(4) } : { layerId: Number(target.slice(6)) }];
+  };
+  const targetSelect = (
+    <select className="select" value={target} onChange={(e) => setMoveTarget(e.target.value)}>
+      {project.sources.map((source) => (
+        <optgroup key={source} label={source}>
+          <option value={`new:${source}`}>A new layer in {source}</option>
+          {project.layers.filter((l) => l.source === source).map((l) => (
+            <option key={l.id} value={`layer:${l.id}`}>{l.name}</option>
+          ))}
+        </optgroup>
+      ))}
+      <option value={NEW_FILE}>A new layer in a new group</option>
+    </select>
+  );
 
   return (
     <main className="page">
@@ -259,7 +311,7 @@ export function KmlLayersPage() {
         <header className="page__header">
           <h2 className="page__title">KML layers</h2>
           <p className="page__intro">
-            Open KML or KMZ files, such as Google My Maps or Google Earth exports, and tidy them into one: merge layers, move
+            Open KML or KMZ files, such as Google My Maps or Google Earth exports, or GPX, TCX and FIT tracks, and tidy them into one: merge layers, move
             items between them, split tracks where they share a road, join pieces into a new track,
             and save each file as KML. Everything happens in this browser tab; nothing is uploaded.
           </p>
@@ -267,11 +319,11 @@ export function KmlLayersPage() {
 
         <FileDropZone
           testId="kml-input"
-          acceptedExtensions={['kml', 'kmz']}
+          acceptedExtensions={[...new Set(['kml', 'kmz', ...SUPPORTED_FORMATS])]}
           multiple
           onFiles={(files) => void openFiles(files)}
-          title="Open KML or KMZ files"
-          subtitle="Each folder in a file becomes a layer."
+          title="Open KML, KMZ, GPX, TCX or FIT files"
+          subtitle="Each folder in a KML becomes a layer; any other track file becomes a layer of its own."
         />
 
         {(notes.length > 0 || links.length > 0) && (
@@ -290,7 +342,11 @@ export function KmlLayersPage() {
           <>
             <section className="box" aria-label="KML map" ref={mapRef}>
               <Suspense fallback={<MapPlaceholder reason="loading" />}>
-                <KmlMap data={data} basemapEnabled={basemapEnabled} view={view} onLineClick={toggleLine} marker={marker} />
+                <KmlMap data={data} basemapEnabled={basemapEnabled} view={view} onLineClick={toggleLine} marker={marker} centerOn={centerOn}
+                  onPointClick={showPoint} onContextMenu={(at, lineId) => {
+                    const line = lines.find((x) => x.feature.id === lineId)?.feature;
+                    setPlacing({ at, name: 'New point', line: line && { id: line.id, name: line.name } });
+                  }} />
               </Suspense>
             </section>
 
@@ -300,6 +356,10 @@ export function KmlLayersPage() {
                 units={unitSystem}
                 emptyText="These lines have no elevation"
                 onHoverPoint={(index) => setHover(index === undefined ? undefined : { track: picked, index })}
+                onSelectPoint={(index) => {
+                  const p = index === undefined ? undefined : picked.points[index];
+                  if (p?.lat !== undefined && p.lon !== undefined) setCenterOn([p.lon, p.lat]);
+                }}
               />
             )}
 
@@ -318,17 +378,7 @@ export function KmlLayersPage() {
               <Modal title={PICK[picking].title} closeLabel="Close" onClose={() => setPicking(undefined)}>
                 <label className="editor__field">
                   <span className="summary__label">{PICK[picking].label(pickCount[picking])}</span>
-                  <select className="select" value={target} onChange={(e) => setMoveTarget(e.target.value)}>
-                    {project.sources.map((source) => (
-                      <optgroup key={source} label={source}>
-                        <option value={`new:${source}`}>A new layer in {source}</option>
-                        {project.layers.filter((l) => l.source === source).map((l) => (
-                          <option key={l.id} value={`layer:${l.id}`}>{l.name}</option>
-                        ))}
-                      </optgroup>
-                    ))}
-                    <option value={NEW_FILE}>A new layer in a new group</option>
-                  </select>
+                  {targetSelect}
                 </label>
                 {picking === 'split' && (
                   <>
@@ -343,10 +393,7 @@ export function KmlLayersPage() {
                 <p className="video__actions">
                   <button type="button" className="button button--primary" disabled={!target || !pickCount[picking]}
                     onClick={() => {
-                      // A new group is made first, then filled like any other.
-                      const base = target === NEW_FILE ? addSource(project) : project;
-                      const to = target === NEW_FILE ? { source: base.sources.at(-1)! }
-                        : target.startsWith('new:') ? { source: target.slice(4) } : { layerId: Number(target.slice(6)) };
+                      const [base, to] = resolveChosen();
                       if (picking === 'move') commit(moveTicked(base, to));
                       else if (picking === 'merge') commit(mergeLayers(base, to));
                       else if (picking === 'join') commit(joinTracks(base, liveSel, to));
@@ -363,6 +410,45 @@ export function KmlLayersPage() {
                     Cancel
                   </button>
                 </p>
+              </Modal>
+            )}
+
+            {placing && (
+              <Modal title={placing.line ? `On ${placing.line.name}` : 'Add a point'} closeLabel="Close" onClose={() => setPlacing(undefined)}>
+                {placing.line && (
+                  <p className="video__actions">
+                    <button type="button" className="button button--primary" onClick={() => {
+                      const next = splitLineAt(project, placing.line!.id, placing.at);
+                      commit(next, next === project ? 'That is the end of the track: there is nothing to split.' : `Split ${placing.line!.name} in two.`);
+                      setSelLines((sel) => sel.filter((x) => x !== placing.line!.id));
+                      setPlacing(undefined);
+                    }}>
+                      Split here
+                    </button>
+                  </p>
+                )}
+                <form onSubmit={(e) => {
+                  e.preventDefault();
+                  const [base, to] = resolveChosen();
+                  // The point takes the next id; a new layer for it, if any, the one after.
+                  const id = base.nextId;
+                  commit(addPointFeature(base, to, placing.name.trim() || 'New point', placing.at));
+                  setPlacing(undefined);
+                  showPoint(id);
+                }}>
+                  <label className="editor__field editor__field--wide">
+                    <span className="summary__label">Name</span>
+                    <input className="input" autoFocus value={placing.name} onChange={(e) => setPlacing({ ...placing, name: e.target.value })} />
+                  </label>
+                  <label className="editor__field">
+                    <span className="summary__label">Add it to</span>
+                    {targetSelect}
+                  </label>
+                  <p className="video__actions">
+                    <button type="submit" className="button button--primary" disabled={!target}>Add point</button>
+                    <button type="button" className="button" onClick={() => setPlacing(undefined)}>Cancel</button>
+                  </p>
+                </form>
               </Modal>
             )}
 
@@ -434,7 +520,8 @@ export function KmlLayersPage() {
                         {l.open && (
                           <ul className="kml-list kml-list--items">
                             {l.features.map((f, i) => (
-                              <li key={f.id} className="kml-row">
+                              <li key={f.id} className={f.id === highlight ? 'kml-row kml-row--highlight' : 'kml-row'} data-item={f.id}
+                                aria-current={f.id === highlight ? 'true' : undefined}>
                                 <input type="checkbox" aria-label={`Tick ${f.name}`} title="Shown on the map, and moved by Move" checked={!f.hidden}
                                   onChange={(e) => tickItem(l.id, f.id, e.target.checked)} />
                                 <span className="kml-row__geom" style={{ color: geomColor(f) }} role="img" aria-label={GEOM_ICON[f.geom].label} title={GEOM_ICON[f.geom].label}>

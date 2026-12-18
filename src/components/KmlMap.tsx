@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Map as MapLibreMap, NavigationControl, Popup, type GeoJSONSource, type MapLayerMouseEvent } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 // Importing ActivityMap also registers MapLibre's worker URL and its CSS, which this map needs as much.
-import { DEFAULT_BASEMAP_STYLE, fitToBounds, withBasemapVisibility } from './ActivityMap';
+import { DEFAULT_BASEMAP_STYLE, fitToBounds, withBasemapVisibility, wrapLongitude } from './ActivityMap';
 import { POINT_COLOR } from '../kml/kmlLayers';
 
 const SOURCE = 'kml-features';
@@ -21,20 +21,30 @@ export interface KmlMapProps {
   /** Where to look: a new `key` moves the camera to `box` ([west, south, east, north]). */
   view?: { key: number; box: [number, number, number, number] };
   onLineClick: (id: number) => void;
+  /** A press on a point, with its `id`. */
+  onPointClick?: (id: number) => void;
+  /** A right-click (or long press) on the map, with the place, `[lon, lat]`, and the line under it if any. */
+  onContextMenu?: (at: [number, number], lineId?: number) => void;
   /** AV-1503. A place to mark, drawn as the viewer's map marker is (the elevation chart's cursor); none when left out. */
   marker?: [number, number];
+  /** Centres the map here, `[lon, lat]`, keeping the zoom, each time a new one is given. */
+  centerOn?: [number, number];
 }
 
 /** The KML layers page's map: every visible line and point, with a press on a line to select it. */
-export function KmlMap({ data, basemapEnabled, view, onLineClick, marker }: KmlMapProps) {
+export function KmlMap({ data, basemapEnabled, view, onLineClick, onPointClick, onContextMenu, marker, centerOn }: KmlMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const [ready, setReady] = useState(false);
   const markerRef = useRef(marker);
   const clickRef = useRef(onLineClick);
+  const pointRef = useRef(onPointClick);
+  const contextRef = useRef(onContextMenu);
   useEffect(() => {
     clickRef.current = onLineClick;
-  }, [onLineClick]);
+    pointRef.current = onPointClick;
+    contextRef.current = onContextMenu;
+  }, [onLineClick, onPointClick, onContextMenu]);
 
   useEffect(() => {
     const map = new MapLibreMap({
@@ -80,10 +90,17 @@ export function KmlMap({ data, basemapEnabled, view, onLineClick, marker }: KmlM
       });
       map.on('click', POINT_LAYER, (event: MapLayerMouseEvent) => {
         const point = event.features?.[0];
+        const id = point?.properties?.id;
+        if (typeof id === 'number') pointRef.current?.(id);
         const name = point?.properties?.name;
         if (point?.geometry.type !== 'Point' || typeof name !== 'string' || !name) return;
         // setText, not setHTML: the name comes from the file.
         new Popup({ offset: 8 }).setLngLat(point.geometry.coordinates as [number, number]).setText(name).addTo(map);
+      });
+      map.on('contextmenu', (event) => {
+        event.preventDefault();
+        const lineId = map.queryRenderedFeatures(event.point, { layers: [LINE_LAYER] })[0]?.properties?.id;
+        contextRef.current?.([wrapLongitude(event.lngLat.lng), event.lngLat.lat], typeof lineId === 'number' ? lineId : undefined);
       });
       for (const layer of [LINE_LAYER, POINT_LAYER]) {
         map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
@@ -124,6 +141,11 @@ export function KmlMap({ data, basemapEnabled, view, onLineClick, marker }: KmlM
     const map = mapRef.current;
     if (map && ready && view) fitToBounds(map, view.box, 300);
   }, [view, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && ready && centerOn) map.easeTo({ center: centerOn, duration: 300 });
+  }, [centerOn, ready]);
 
   return (
     <div className="map" data-testid="kml-map">
