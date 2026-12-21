@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { ActivityPointRange, ChartXAxisMode } from '../domain/activity';
-import { localeUnitSystem, readStoredTheme, storeTheme, readStoredBasemap, storeBasemap } from '../domain/preferences';
+import { localeUnitSystem, readStoredTheme, storeTheme, readStoredBasemap, storeBasemap, readStoredUnits, storeUnits } from '../domain/preferences';
 import type { ThemeMode } from '../domain/theme';
 import type { PerformanceMetric } from '../domain/performance';
 import type { UnitSystem } from '../domain/units';
@@ -63,9 +63,8 @@ interface InteractionState {
 
 export const useInteractionStore = create<InteractionState>((set) => ({
   basemapEnabled: readStoredBasemap(),
-  // The browser's own locale decides the starting unit system; the Settings
-  // control overrides it, and that override lasts the session.
-  unitSystem: localeUnitSystem(),
+  // A stored choice wins; otherwise the browser's locale decides.
+  unitSystem: readStoredUnits() ?? localeUnitSystem(),
   // A stored theme wins over `system`, so a reader who chose dark keeps it.
   themeMode: readStoredTheme() ?? 'system',
 
@@ -88,6 +87,7 @@ export const useInteractionStore = create<InteractionState>((set) => ({
 
   setUnitSystem(units) {
     set({ unitSystem: units });
+    storeUnits(units);
   },
 
   setSelectedLapIndex(index) {

@@ -7,6 +7,7 @@ import { THEME_MODES, type ThemeMode } from './theme';
  */
 export const THEME_STORAGE_KEY = 'opentrack-viewer:theme';
 export const BASEMAP_STORAGE_KEY = 'opentrack-viewer:basemap';
+export const UNITS_STORAGE_KEY = 'opentrack-viewer:units';
 
 /**
  * Locales whose *distance* convention is miles, used only when the browser
@@ -85,5 +86,23 @@ export function storeBasemap(enabled: boolean): void {
     globalThis.localStorage?.setItem(BASEMAP_STORAGE_KEY, String(enabled));
   } catch {
     // A denied preference store does not prevent route-only mode this session.
+  }
+}
+
+/** The stored unit system, or `undefined` so the locale decides. */
+export function readStoredUnits(): UnitSystem | undefined {
+  try {
+    const stored = globalThis.localStorage?.getItem(UNITS_STORAGE_KEY);
+    return stored === 'metric' || stored === 'imperial' ? stored : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function storeUnits(units: UnitSystem): void {
+  try {
+    globalThis.localStorage?.setItem(UNITS_STORAGE_KEY, units);
+  } catch {
+    // Unavailable storage only means the choice lasts this session.
   }
 }

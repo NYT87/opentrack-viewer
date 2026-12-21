@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   THEME_STORAGE_KEY,
   localeUnitSystem,
@@ -7,6 +7,9 @@ import {
   BASEMAP_STORAGE_KEY,
   readStoredBasemap,
   storeBasemap,
+  UNITS_STORAGE_KEY,
+  readStoredUnits,
+  storeUnits,
 } from './preferences';
 
 afterEach(() => {
@@ -114,5 +117,17 @@ describe('the theme preference is remembered', () => {
 
     expect(() => storeTheme('dark')).not.toThrow();
     expect(readStoredTheme()).toBeUndefined();
+  });
+});
+
+describe('the unit preference is remembered', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('stores and reads a choice back, ignoring anything else', () => {
+    expect(readStoredUnits()).toBeUndefined();
+    storeUnits('imperial');
+    expect(readStoredUnits()).toBe('imperial');
+    localStorage.setItem(UNITS_STORAGE_KEY, 'furlongs');
+    expect(readStoredUnits()).toBeUndefined();
   });
 });
