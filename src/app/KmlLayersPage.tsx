@@ -17,6 +17,7 @@ import {
   deleteLayers,
   deleteSource,
   renameSource,
+  renameFeature,
   deleteFeatures,
   exportKml,
   joinTracks,
@@ -527,7 +528,12 @@ export function KmlLayersPage() {
                                 <span className="kml-row__geom" style={{ color: geomColor(f) }} role="img" aria-label={GEOM_ICON[f.geom].label} title={GEOM_ICON[f.geom].label}>
                                   <Icon d={GEOM_ICON[f.geom].d} />
                                 </span>
-                                <span className="kml-row__name">{f.name}</span>
+                                <input key={f.name} className="input kml-row__name" aria-label="Item name" defaultValue={f.name} onKeyDown={blurOnEnter}
+                                  onBlur={(e) => {
+                                    const name = e.target.value.trim();
+                                    if (!name) e.target.value = f.name;
+                                    else if (name !== f.name) commit(renameFeature(project, f.id, name));
+                                  }} />
                                 <button type="button" className="icon-button kml-row__end" aria-label={`Delete ${f.name}`} title="Delete item" data-del={`item-${f.id}`}
                                   onClick={() => deleteItem(source, l, i)}>
                                   <Icon d={TRASH} />

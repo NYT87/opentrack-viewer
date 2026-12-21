@@ -133,7 +133,7 @@ describe('KML layers page', () => {
     await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
     const map = latestMap();
     act(() => map.completeStyleLoad());
-    const row = (name: string) => screen.getByText(name, { selector: '.kml-row__name' }).closest('li')!;
+    const row = (name: string) => screen.getAllByRole('textbox', { name: 'Item name' }).find((i) => (i as HTMLInputElement).value === name)!.closest('li')!;
 
     // Point b is feature 3 (the layer is 1, a is 2); its layer opens to show it.
     act(() => map.emit('click', { features: [{ properties: { id: 3, name: 'b' }, geometry: { type: 'Point', coordinates: [1, 2] } }] }, 'kml-points'));
@@ -149,10 +149,16 @@ describe('KML layers page', () => {
 
     expect(screen.queryByRole('dialog', { name: 'Add a point' })).not.toBeInTheDocument();
     expect(row('Camp')).toHaveAttribute('aria-current', 'true');
-    expect(within(row('Camp').closest('ul')!).getByText('a')).toBeInTheDocument();
+    expect(row('Camp').closest('ul')).toContainElement(row('a'));
     await waitFor(() =>
       expect((map.getSource('kml-features')?.data as { features: { geometry: { coordinates: number[] } }[] }).features.map((f) => f.geometry.coordinates)).toContainEqual([5, 6]),
     );
+
+    // An item is renamed in place, as a layer is.
+    const name = within(row('a')).getByRole('textbox', { name: 'Item name' });
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Summit{Enter}');
+    expect(row('Summit')).toBeTruthy();
   });
 
   it('splits a track where it is right-clicked', async () => {

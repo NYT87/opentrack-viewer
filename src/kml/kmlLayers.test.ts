@@ -8,6 +8,7 @@ import {
   allLines,
   deleteFeatures,
   deleteSource,
+  renameFeature,
   renameSource,
   splitLineAt,
   splitTracks,
@@ -164,5 +165,21 @@ describe('splitting a line where it was pressed', () => {
     expect(halves[0]!.coords!.at(-1)).toEqual(halves[1]!.coords![0]);
     expect(halves.every((f) => f.xml === undefined)).toBe(true);
     expect(splitLineAt(p, feature.id, feature.coords![0]!)).toBe(p);
+  });
+});
+
+describe('renaming an item', () => {
+  it('renames an imported item in the export too, and one made here', () => {
+    const opened = openKml(EMPTY_PROJECT, route, 'a.kml').project;
+    const imported = opened.layers[0]!.features[0]!;
+    let p = renameFeature(opened, imported.id, 'Café & <bar>');
+    p = addPointFeature(p, { layerId: p.layers[0]!.id }, 'Old', [1, 2]);
+    const made = p.layers[0]!.features.at(-1)!;
+    p = renameFeature(p, made.id, 'New');
+
+    const names = openKml(EMPTY_PROJECT, exportKml(p), 'out.kml').project.layers.flatMap((l) => l.features.map((f) => f.name));
+    expect(names).toContain('Café & <bar>');
+    expect(names).toContain('New');
+    expect(names).not.toContain(imported.name);
   });
 });

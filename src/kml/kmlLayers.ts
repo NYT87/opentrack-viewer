@@ -255,6 +255,20 @@ export function moveTicked(project: KmlProject, target: MoveTarget): KmlProject 
 }
 
 /** Removes features by id, and any layer left empty. */
+/** Renames an item; an imported one has its kept `<Placemark>` renamed too, so export carries the new name. */
+export function renameFeature(project: KmlProject, id: number, name: string): KmlProject {
+  const rename = (f: KmlFeature): KmlFeature => {
+    if (f.id !== id) return f;
+    if (!f.xml) return { ...f, name };
+    const doc = new DOMParser().parseFromString(f.xml, 'application/xml');
+    const pm = doc.documentElement;
+    const el = [...pm.children].find((c) => c.localName === 'name') ?? pm.insertBefore(doc.createElementNS(pm.namespaceURI, 'name'), pm.firstChild);
+    el.textContent = name;
+    return { ...f, name, xml: new XMLSerializer().serializeToString(doc) };
+  };
+  return { ...project, layers: project.layers.map((l) => ({ ...l, features: l.features.map(rename) })) };
+}
+
 export function deleteFeatures(project: KmlProject, ids: number[]): KmlProject {
   return { ...project, layers: dropEmptied(project.layers, project.layers.map((l) => ({ ...l, features: l.features.filter((f) => !ids.includes(f.id)) }))) };
 }
