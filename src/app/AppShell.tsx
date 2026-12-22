@@ -16,6 +16,8 @@ import { useRouteMetadata } from './useRouteMetadata';
  */
 export interface ShellContext {
   openSettings: () => void;
+  /** The place in the header, beside Settings, where a page's own upload button goes. */
+  uploadSlot: HTMLElement | null;
 }
 
 /**
@@ -62,7 +64,8 @@ export function AppShell() {
   // Modal state lives here rather than in the router, so opening settings
   // leaves the route and the mounted viewer untouched (AV-007).
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const shellContext: ShellContext = { openSettings: () => setIsSettingsOpen(true) };
+  const [uploadSlot, setUploadSlot] = useState<HTMLElement | null>(null);
+  const shellContext: ShellContext = { openSettings: () => setIsSettingsOpen(true), uploadSlot };
 
   return (
     <div className="shell">
@@ -98,6 +101,8 @@ export function AppShell() {
               Close activity
             </button>
           )}
+
+          <span className="shell__upload" ref={setUploadSlot} />
 
           {/*
             AV-007 / TD-008: Settings belongs in the global header on *every*

@@ -1,4 +1,7 @@
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useOutletContext } from 'react-router-dom';
+import type { ShellContext } from '../app/AppShell';
 import { LOG_TEXT_EXTENSIONS, SUPPORTED_FORMATS } from '../parsers/detectFormat';
 
 export interface FileDropZoneProps {
@@ -31,6 +34,8 @@ export interface FileDropZoneProps {
    * their content and refuses with a reason of its own. The picker's `accept` keeps the extensions either way, as a hint.
    */
   classify?: 'extension' | 'none';
+  /** Once the page holds a file: an upload button in the app's header, beside Settings, in place of the box. */
+  inHeader?: boolean;
 }
 
 /**
@@ -49,7 +54,10 @@ export function FileDropZone({
   subtitle,
   onRefused,
   classify = 'extension',
+  inHeader = false,
 }: FileDropZoneProps) {
+  // None outside the shell: the button is then drawn in place.
+  const headerSlot = useOutletContext<ShellContext | null>()?.uploadSlot;
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const [isDragging, setIsDragging] = useState(false);
@@ -85,7 +93,7 @@ export function FileDropZone({
   );
 
   const onDrop = useCallback(
-    (event: React.DragEvent<HTMLDivElement>) => {
+    (event: React.DragEvent) => {
       event.preventDefault();
       setIsDragging(false);
       if (disabled) return;
@@ -93,6 +101,66 @@ export function FileDropZone({
     },
     [disabled, handleFiles],
   );
+
+  // The box goes when its first file opens: a keyboard reader who was on it is taken to the button that replaces it.
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const boxFocused = useRef(false);
+  useEffect(() => {
+    if (inHeader && boxFocused.current && document.activeElement === document.body) buttonRef.current?.focus({ preventScroll: true });
+    boxFocused.current = false;
+  }, [inHeader]);
+
+  const input = (
+    <input
+      ref={inputRef}
+      id={inputId}
+      type="file"
+      accept={accept}
+      multiple={multiple}
+      className="dropzone__input"
+      disabled={disabled}
+      onChange={(event) => {
+        handleFiles(event.target.files);
+        // Reset so re-selecting the same file fires change again.
+        event.target.value = '';
+      }}
+      data-testid={testId}
+    />
+  );
+  const refusal = rejection && (
+    <p className="dropzone__rejection" role="alert">
+      {rejection}
+    </p>
+  );
+
+  if (inHeader) {
+    const button = (
+      <>
+        <button
+          ref={buttonRef}
+          type="button"
+          className="icon-button"
+          aria-label="Add files"
+          title="Add files. They are read on your device; nothing is uploaded."
+          disabled={disabled}
+          onClick={() => inputRef.current?.click()}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={onDrop}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+            <path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4" />
+          </svg>
+        </button>
+        {input}
+      </>
+    );
+    return (
+      <>
+        {headerSlot ? createPortal(button, headerSlot) : button}
+        {refusal}
+      </>
+    );
+  }
 
   return (
     <div className="dropzone">
@@ -104,6 +172,8 @@ export function FileDropZone({
         }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={onDrop}
+        onFocus={() => { boxFocused.current = true; }}
+        onBlur={() => { boxFocused.current = false; }}
         onClick={() => inputRef.current?.click()}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -133,32 +203,14 @@ export function FileDropZone({
         <span className="dropzone__subtitle">
           {subtitle ?? (multiple ? 'or choose them' : 'or choose one')}
         </span>
-        <input
-          ref={inputRef}
-          id={inputId}
-          type="file"
-          accept={accept}
-          multiple={multiple}
-          className="dropzone__input"
-          disabled={disabled}
-          onChange={(event) => {
-            handleFiles(event.target.files);
-            // Reset so re-selecting the same file fires change again.
-            event.target.value = '';
-          }}
-          data-testid={testId}
-        />
+        {input}
       </div>
 
       <p id={`${inputId}-hint`} className="dropzone__hint">
         Files are read on your device. Nothing is uploaded.
       </p>
 
-      {rejection && (
-        <p className="dropzone__rejection" role="alert">
-          {rejection}
-        </p>
-      )}
+      {refusal}
     </div>
   );
 }

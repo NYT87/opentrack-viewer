@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
+import { solidPng } from './helpers/png';
 
 /**
  * AV-1503 / AV-1504. The KML layers page's elevation chart for the picked lines, and the hand-over of
@@ -83,4 +84,22 @@ test('asks before it touches a draft the Route Builder already holds', async ({ 
   await dialog.getByRole('button', { name: 'Add to the end of the draft' }).click();
   await expect(page).toHaveURL(/#\/route-builder$/);
   await expect(points).toHaveText('6');
+});
+
+test('looks up the elevation of a track that has none on its way to the Route Builder', async ({ page }) => {
+  // Terrarium: 128 · 256 + 100 − 32768 = 100 m everywhere.
+  const asked: string[] = [];
+  await page.route('https://elevation-tiles-prod.s3.amazonaws.com/**', (route) => {
+    asked.push(route.request().url());
+    return route.fulfill({ contentType: 'image/png', body: solidPng(256, [128, 100, 0]), headers: { 'access-control-allow-origin': '*' } });
+  });
+  await page.goto('./#/kml-layers');
+  await page.getByTestId('kml-input').setInputFiles(ZEROS);
+  await page.getByRole('checkbox', { name: /^Flat/ }).check();
+  await page.getByRole('button', { name: 'Open in Route Builder' }).click();
+  await expect(page).toHaveURL(/#\/route-builder$/);
+  await expect(page.getByText(/estimated from terrain tiles/)).toBeVisible();
+  await expect(figure(page.getByRole('region', { name: 'Elevation profile' }), 'Highest')).toHaveText('100 m');
+  expect(new Set(asked).size).toBe(asked.length);
+  expect(asked.length).toBeLessThanOrEqual(2);
 });

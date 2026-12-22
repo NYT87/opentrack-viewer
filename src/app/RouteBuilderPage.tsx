@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import type { FeatureCollection, Point } from 'geojson';
+import { useLocation } from 'react-router-dom';
 import { WarningList } from '../components/ErrorPanel';
 import { ElevationProfile } from '../components/ElevationProfile';
 import { MapPlaceholder } from '../components/MapPlaceholder';
@@ -92,6 +93,8 @@ const NO_MARKER = pointToGeoJSON(undefined);
  */
 export function RouteBuilderPage() {
   const draft = useRouteDraftStore((state) => state.draft);
+  /** What became of the elevation of a track handed over by the KML layers page. */
+  const handedOver = useLocation().state as { draftId?: string; elevationNote?: string } | null;
   const canUndo = useRouteDraftStore((state) => state.history.length > 0);
   const startBlank = useRouteDraftStore((state) => state.startBlank);
   const importTrack = useRouteDraftStore((state) => state.importTrack);
@@ -108,6 +111,8 @@ export function RouteBuilderPage() {
   const basemapEnabled = useInteractionStore((state) => state.basemapEnabled);
 
   const [intake, setIntake] = useState<Intake>({ status: 'idle' });
+  /** A recording is open in Add tracks, with no planned track yet. */
+  const [recording, setRecording] = useState(false);
   const [appended, setAppended] = useState<Appended | undefined>(undefined);
   // A joined track starts as a preview. Editing is an explicit choice, so a
   // map press after an import cannot silently add a point to the route.
@@ -258,6 +263,12 @@ export function RouteBuilderPage() {
     [mode, selectedId, movePointInDraft, addPointToDraft, setSelectedId],
   );
   const handlePointClick = useCallback((id: string) => setSelectedId(id), [setSelectedId]);
+  const handlePointMove = useCallback(
+    (id: string, place: { lat: number; lon: number }) => {
+      if (report(movePointInDraft(id, place))) setSelectedId(id);
+    },
+    [movePointInDraft, setSelectedId],
+  );
   /*
    * In select mode a press on the route line picks the nearest point, so a
    * point is found by pressing near it, handle or not. The route's point
@@ -378,14 +389,19 @@ export function RouteBuilderPage() {
   return (
     <main className="page">
       <div className="page__inner">
-        <header className="page__header">
-          <h2 className="page__title">Route Builder</h2>
-          <p className="page__intro">
-            Plan a track: start a blank one, or begin from a GPX, FIT, TCX or KML route, then add,
-            move and remove points by hand, or cut a whole section out. It is built in this browser
-            tab; nothing is uploaded, stored or sent anywhere.
-          </p>
-        </header>
+        {draft || recording ? (
+          // The page keeps its name for a screen reader, and for the focus after a navigation.
+          <h2 className="visually-hidden">Route Builder</h2>
+        ) : (
+          <header className="page__header">
+            <h2 className="page__title">Route Builder</h2>
+            <p className="page__intro">
+              Plan a track: start a blank one, or begin from a GPX, FIT, TCX or KML route, then add,
+              move and remove points by hand, or cut a whole section out. It is built in this browser
+              tab; nothing is uploaded, stored or sent anywhere.
+            </p>
+          </header>
+        )}
 
         {!draft && (
           <section className="prose" aria-label="Start a track">
@@ -423,6 +439,8 @@ export function RouteBuilderPage() {
               onClear={clear}
             />
 
+            {handedOver?.elevationNote && handedOver.draftId === draft.id && <p role="status">{handedOver.elevationNote}</p>}
+
             {track?.ok && (
               <ElevationProfile
                 activity={track.value}
@@ -454,6 +472,7 @@ export function RouteBuilderPage() {
                   basemapEnabled={basemapEnabled}
                   editPoints={editPoints}
                   onPointClick={editing ? handlePointClick : undefined}
+                  onPointMove={editing ? handlePointMove : undefined}
                   onMapClick={editing && mode !== 'select' ? handleMapClick : undefined}
                   onRouteClick={editing && mode === 'select' ? handleRouteClick : undefined}
                   fitKey={draft.id}
@@ -509,7 +528,7 @@ export function RouteBuilderPage() {
           </div>
         )}
 
-        <TrackMerge onEditActivity={editMergedActivity} draftId={draft?.id} onPlannedTrack={addToPlannedTrack} />
+        <TrackMerge onEditActivity={editMergedActivity} draftId={draft?.id} onPlannedTrack={addToPlannedTrack} onRecording={setRecording} />
       </div>
     </main>
   );
@@ -656,6 +675,7 @@ function PointEditor({
           moves the selected point there
         </label>
       </fieldset>
+      <p className="editor__status">To drag a point on the map, hold Shift and drag it with the left button.</p>
 
       <form className="editor__fields" onSubmit={submitAdd} aria-label="Add a point by coordinates">
         <label className="editor__field">

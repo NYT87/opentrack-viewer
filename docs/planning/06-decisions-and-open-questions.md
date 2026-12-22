@@ -808,7 +808,7 @@ Decision (`AV-1503`, GitHub issue #88): neither the KML layers page nor the Rout
 - **One component** (`ElevationProfile`, `src/components/ElevationProfile.tsx`). It takes an `Activity`, builds `buildSeries(activity, 'elevation', 'distance')` and draws the viewer's own `ActivityChart` (axes, units, pointer and keyboard cursor), with distance, climb, descent, highest and lowest under it. The figures are the activity's `derived` ones, so the climb is the viewer's rule (`elevationClimb`, the 3 m threshold, a fresh anchor at a recording gap), not a new one; units follow the reader's setting. A visually hidden sentence gives the same figures to a screen reader, and the chart is the viewer's slider, moved by the keys.
 - **No elevation.** When no point has an elevation, or every elevation is 0 (Google My Maps writes 0 for a line it has no height for), the chart's place is a paragraph: "These lines have no elevation" on the KML page, "This route has no elevation" in the builder. Where some points have one, those are charted and the others are gaps (the component breaks the line where a point has no value, so none is drawn across it); a 0 among other values is a real height.
 - **Hover.** The chart's cursor is local to each page, not the viewer's interaction store (the viewer's hovered point is read by its own pages). The KML page draws it as a new optional `KmlMap` prop `marker` (a circle layer in the viewer's marker colours, none when undefined); the builder passes it as `ActivityMap`'s `marker`, in place of the empty one. The index is kept with the activity it was read from, and ignored once the activity is another (an edit, a pick), so a marker never sits on a point of a track that is gone.
-- **Offline.** Only the altitudes the file or the draft holds. No elevation service is asked.
+- **Offline.** Only the altitudes the file or the draft holds. No elevation service is asked. (The hand-over to the Route Builder now does: TD-122.)
 
 Not done: looking elevation up online for a track without any; smoothing the profile (the viewer's threshold is the only noise rule); a chart of a recording on these pages, which is the viewer's.
 
@@ -830,6 +830,16 @@ Not done: handing over a section of a line, or several tracks as separate stretc
 Reason: the builder's import already knows how to start, append and refuse, and its draft id and undo history are the store's to manage; going through it means the hand-over cannot leave a draft the page's selection, marks or history disagree with. Joining the picked lines the way Join does means what the reader sees numbered in *Tracks* is what arrives. Asking only when a draft is held, and offering add as well as replace, keeps the common case one press and the destructive one a choice.
 
 Tests: `src/kml/kmlActivity.test.ts`, `src/app/KmlLayersPage.test.tsx` (the button off with no pick, the hand-over and the navigation, the dialog's replace, add and cancel), and `e2e/kml-elevation.spec.ts` (two lines picked, opened in the builder with their distance and chart; the dialog's add).
+
+### TD-122: A Track Without Elevation Has It Looked Up From Terrain Tiles on Its Way to the Route Builder
+
+Decision (asked for by the owner, 2026-12-22; changes TD-118's "no elevation service is asked" for this one step): when the picked lines go to the Route Builder and some point has no elevation, it is read from the AWS Terrain Tiles the map video already uses (`src/elevation/terrainElevation.ts`).
+
+- **What has none.** A point with no altitude, and a whole line at 0 (as Google My Maps writes it). A 0 among other values is still a real height, and measured heights are kept.
+- **Tiles.** Terrarium, zoom 13, coarser when the track would need more than 100, read between pixels. The tiles asked for show the track's area to AWS, as a basemap does to its provider; no coordinates are sent. With basemap tiles off in Settings nothing is asked.
+- **Never blocking.** A lookup that fails, or takes over 20 s, opens the track as it is. The builder says which happened, with the terrain's credit.
+
+Not done: looking up elevation for files opened in the Route Builder directly, for points added or moved there, or for the KML page's own chart and export.
 
 ### TD-120: Corners Are Found on the Reference Lap's Smoothed Speed by Prominence and Read at the Same Stretch of Distance on Either Lap; the G-G Diagram and Sector Grid Are Pure Data Drawn by Plain SVG and Tables
 

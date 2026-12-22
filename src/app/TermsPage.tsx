@@ -44,7 +44,8 @@ export function TermsPage() {
             When a map is shown, your browser requests tiles from a third-party tile provider:
             OpenStreetMap for the viewer, the Route Builder and KML layers; OpenFreeMap, or MapTiler with your
             own key, for the map video, the map image and the overlay&rsquo;s route inset; and
-            terrain tiles hosted on Amazon Web Services for the map video&rsquo;s 3D terrain.
+            terrain tiles hosted on Amazon Web Services for the map video&rsquo;s 3D terrain, and for
+            the elevation of a KML layers track that has none, when it is opened in the Route Builder.
             Those requests reveal the approximate area you are looking at, and are subject to that
             provider&rsquo;s own terms and privacy practices. They never include your activity
             file, your route coordinates or any other data from it. You can turn the basemap off

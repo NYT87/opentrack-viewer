@@ -161,6 +161,96 @@ describe('KML layers page', () => {
     expect(row('Summit')).toBeTruthy();
   });
 
+  it('swaps the box for an upload button in the header once a file is open, and back when the last is deleted', async () => {
+    render(<App />);
+    const box = screen.getByRole('button', { name: /^Open KML, KMZ/ });
+    const header = within(document.querySelector<HTMLElement>('.shell__header')!);
+    expect(header.queryByRole('button', { name: 'Add files' })).not.toBeInTheDocument();
+    act(() => box.focus());
+    const file = () => fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml');
+    fireEvent.drop(box, { dataTransfer: { files: [file()] } });
+
+    const add = await header.findByRole('button', { name: 'Add files' });
+    expect(box).not.toBeInTheDocument();
+    // The box had the focus: it goes to the button in its place.
+    expect(add).toHaveFocus();
+    await userEvent.upload(screen.getByTestId('kml-input'), new File([await file().text()], 'second.kml'));
+    await waitFor(() => expect(screen.getAllByRole('textbox', { name: 'File name' })).toHaveLength(2));
+    // A refused file is still named on the page.
+    fireEvent.drop(add, { dataTransfer: { files: [new File(['x'], 'notes.docx')] } });
+    expect(within(screen.getByRole('main')).getByRole('alert')).toHaveTextContent('"notes.docx" is not supported');
+
+    for (const left of [1, 0]) {
+      await userEvent.click(screen.getAllByRole('button', { name: /^Delete .* · / })[0]!);
+      expect(screen.queryAllByRole('textbox', { name: 'File name' })).toHaveLength(left);
+    }
+    expect(screen.getByRole('button', { name: /^Open KML, KMZ/ })).toBeInTheDocument();
+    expect(header.queryByRole('button', { name: 'Add files' })).not.toBeInTheDocument();
+  });
+
+  it('shows an item on the map from its row: a line whole, a point in the centre, and nothing for a shape not drawn', async () => {
+    render(<App />);
+    const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>F</name>
+      <Placemark><name>Road</name><LineString><coordinates>1,2 3,5 2,4</coordinates></LineString></Placemark>
+      <Placemark><name>Camp</name><Point><coordinates>7,8,100</coordinates></Point></Placemark>
+      <Placemark><name>Lake</name><Polygon/></Placemark></Folder></Document></kml>`;
+    await userEvent.upload(screen.getByTestId('kml-input'), new File([kml], 'p.kml'));
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    await userEvent.click(screen.getByRole('button', { name: 'Items of F' }));
+
+    const fits = map.fitBoundsCalls.length;
+    await userEvent.click(screen.getByRole('button', { name: 'Show Road on the map' }));
+    expect(map.fitBoundsCalls).toHaveLength(fits + 1);
+    expect(map.fitBoundsCalls.at(-1)![0]).toEqual([1, 2, 3, 5]);
+    await userEvent.click(screen.getByRole('button', { name: 'Show Camp on the map' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Show Camp on the map' }));
+    expect(map.easeToCalls).toEqual(Array(2).fill(expect.objectContaining({ center: [7, 8] })));
+    expect(screen.getByRole('button', { name: 'Show Lake on the map' })).toBeDisabled();
+  });
+
+  it('marks a picked line in its layer: on the item, or on the layer while it is closed', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml'));
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    const pick = screen.getByRole('checkbox', { name: /^Riverside loop/ });
+    const layerRow = screen.getByRole('textbox', { name: 'Layer name' }).closest('.kml-row')!;
+
+    await userEvent.click(pick);
+    expect(layerRow).toHaveClass('kml-row--picked');
+    expect(screen.queryByRole('textbox', { name: 'Item name' })).not.toBeInTheDocument();
+    await userEvent.click(pick);
+    expect(layerRow).not.toHaveClass('kml-row--picked');
+
+    // Picked on the map, its layer opens to show it.
+    const id = (map.getSource('kml-features')?.data as { features: { properties: { id: number } }[] }).features[0]!.properties.id;
+    act(() => map.emit('click', { features: [{ properties: { id } }] }, 'kml-lines'));
+    expect(screen.getByRole('img', { name: 'Line, picked' }).closest('li')).toHaveClass('kml-row--picked');
+    expect(layerRow).not.toHaveClass('kml-row--picked');
+    expect(pick).toBeChecked();
+    act(() => map.emit('click', { features: [{ properties: { id } }] }, 'kml-lines'));
+    expect(screen.getByRole('img', { name: 'Line' }).closest('li')).not.toHaveClass('kml-row--picked');
+  });
+
+  it('reorders the items of a layer with the arrow keys on the grip, which keeps the focus', async () => {
+    render(<App />);
+    const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Folder><name>F</name>${['a', 'b', 'c'].map((n) => `<Placemark><name>${n}</name><Point><coordinates>1,2</coordinates></Point></Placemark>`).join('')}</Folder></Document></kml>`;
+    await userEvent.upload(screen.getByTestId('kml-input'), new File([kml], 'p.kml'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Items of F' }));
+    const names = () => screen.getAllByRole('textbox', { name: 'Item name' }).map((i) => (i as HTMLInputElement).value);
+    const grip = screen.getByRole('button', { name: 'Reorder a' });
+    act(() => grip.focus());
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+    expect(names()).toEqual(['b', 'c', 'a']);
+    expect(screen.getByText('a: 3 of 3')).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('button', { name: 'Reorder a' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowUp}');
+    expect(names()).toEqual(['b', 'a', 'c']);
+  });
+
   it('splits a track where it is right-clicked', async () => {
     render(<App />);
     await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml'));
@@ -180,6 +270,93 @@ describe('KML layers page', () => {
     await waitFor(() => expect(data()).toHaveLength(2));
     expect(screen.getByRole('status', { name: 'Notes' })).toHaveTextContent(/in two/);
   });
+
+  it('edits the points of a picked track: drags one, types a place, and splits at the selected one', async () => {
+    render(<App />);
+    await userEvent.upload(screen.getByTestId('kml-input'), fixtureFile('route-linestring.kml', 'application/vnd.google-earth.kml+xml'));
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    const lines = () => (map.getSource('kml-features')?.data as { features: { geometry: { coordinates: number[][] } }[] }).features.map((f) => f.geometry.coordinates);
+    const handles = () => (map.getSource('kml-handles')?.data as { features: unknown[] }).features;
+    const button = screen.getByRole('button', { name: 'Edit points' });
+    expect(button).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Riverside loop/ }));
+    // Picked is enough: the handles are there before Edit points is pressed.
+    expect(handles()).toHaveLength(5);
+    expect(screen.queryByRole('region', { name: 'Edit points' })).not.toBeInTheDocument();
+    const before = lines()[0]!;
+
+    // Overlapping handles: the nearest to the press is taken. A press that hardly moves only selects.
+    const at = (lng: number, lat: number, x: number) => ({ point: { x, y: 0 }, lngLat: { lng, lat } });
+    const press = () => map.emit('mousedown', {
+      ...at(before[2]![0]!, before[2]![1]!, 0), originalEvent: { button: 0 }, preventDefault: () => {},
+      features: [{ properties: { index: 3 } }, { properties: { index: 2 } }],
+    }, 'kml-handle-points');
+    const release = () => window.dispatchEvent(new Event('mouseup'));
+    act(() => { press(); map.emit('mousemove', at(9, 9, 2)); release(); });
+    expect(lines()[0]).toEqual(before);
+    // The press is the point's: the line under it stays picked.
+    map.queryRenderedFeatures.mockReturnValue([{}]);
+    act(() => map.emit('click', { features: [{ properties: { id: 2 } }] }, 'kml-lines'));
+    map.queryRenderedFeatures.mockReturnValue([]);
+    expect(handles()).toHaveLength(5);
+
+    const undo = screen.getByRole('button', { name: 'Undo point edit' });
+    expect(undo).toBeDisabled();
+    act(() => { press(); map.emit('mousemove', at(5, 6, 50)); release(); });
+    act(() => { press(); map.emit('mousemove', at(6, 6, 50)); release(); });
+    await userEvent.click(undo);
+    expect(lines()[0]![2]!.slice(0, 2)).toEqual([5, 6]);
+    await userEvent.click(undo);
+    expect(lines()[0]).toEqual(before);
+    expect(undo).toBeDisabled();
+
+    act(() => { press(); release(); });
+    await userEvent.click(button);
+    expect(screen.getByText('Point 3 of 5')).toBeInTheDocument();
+
+    act(() => { press(); map.emit('mousemove', at(7, 8, 50)); release(); });
+    expect(lines()[0]![2]!.slice(0, 2)).toEqual([7, 8]);
+    act(() => map.emit('mousemove', at(1, 1, 90)));
+    expect(lines()[0]![2]!.slice(0, 2)).toEqual([7, 8]);
+
+    // By keyboard: a place out of range is put back, a good one moves the point.
+    const latitude = screen.getByRole('textbox', { name: 'Latitude' });
+    await userEvent.clear(latitude);
+    await userEvent.type(latitude, '95{Enter}');
+    expect(latitude).toHaveValue('8');
+    await userEvent.clear(latitude);
+    await userEvent.type(latitude, '8.5{Enter}');
+    expect(lines()[0]![2]!.slice(0, 2)).toEqual([7, 8.5]);
+
+    // Delete in a text field is the field's; elsewhere it removes the selected point, down to two.
+    await userEvent.click(screen.getByRole('textbox', { name: 'Latitude' }));
+    await userEvent.keyboard('{Delete}');
+    expect(lines()[0]).toHaveLength(5);
+    act(() => screen.getByRole('slider', { name: 'Selected point' }).focus());
+    await userEvent.keyboard('{Delete}');
+    expect(lines()[0]).toEqual([before[0], before[1], ...before.slice(3)]);
+    expect(screen.getByText('Point 3 of 4')).toBeInTheDocument();
+    await userEvent.keyboard('{Backspace}{Delete}{Delete}');
+    expect(lines()[0]).toEqual(before.slice(0, 2));
+    expect(screen.getByRole('status', { name: 'Notes' })).toHaveTextContent('A track needs two points');
+    for (let i = 0; i < 3; i += 1) await userEvent.click(undo);
+    expect(lines()[0]![2]!.slice(0, 2)).toEqual([7, 8.5]);
+    fireEvent.change(screen.getByRole('slider', { name: 'Selected point' }), { target: { value: '3' } });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Split at this point' }));
+    expect(lines().map((l) => l.length)).toEqual([3, 3]);
+    expect(handles()).toHaveLength(3);
+    fireEvent.change(screen.getByRole('slider', { name: 'Selected point' }), { target: { value: '1' } });
+    expect(screen.getByText('Point 1 of 3')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('region', { name: 'Edit points' })).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear picks' }));
+    expect(handles()).toHaveLength(0);
+  }, 20_000);
 
   it('ticks a layer with its items, and its items with it', async () => {
     render(<App />);
@@ -317,6 +494,33 @@ describe('KML layers page', () => {
       expect(window.location.hash).toBe('#/route-builder');
       expect(await screen.findByRole('region', { name: 'Elevation profile' })).toBeInTheDocument();
       expect(screen.getByRole('region', { name: 'Planned track' })).toHaveTextContent('KML layers');
+    });
+
+    it('looks up the elevation a track lacks on the way, and opens it all the same when that fails or maps are off', async () => {
+      // jsdom decodes no images, so the lookup fails after asking.
+      const fetched = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+      try {
+        await openAndPick('elevation-zeros.kml', 'Flat');
+        await userEvent.click(button());
+        expect(await screen.findByText(/no elevation, and it could not be looked up/)).toBeInTheDocument();
+        expect(String(fetched.mock.calls[0]![0])).toMatch(/^https:\/\/elevation-tiles-prod\.s3\.amazonaws\.com\/terrarium\/13\//);
+        expect(useRouteDraftStore.getState().draft!.points).toHaveLength(3);
+
+        fetched.mockClear();
+        act(() => {
+          useRouteDraftStore.getState().clear();
+          useInteractionStore.setState({ basemapEnabled: false });
+          window.location.hash = `#${ROUTES.kmlLayers}`;
+        });
+        await userEvent.upload(await screen.findByTestId('kml-input'), fixtureFile('elevation-zeros.kml', 'application/vnd.google-earth.kml+xml'));
+        await userEvent.click(await screen.findByRole('checkbox', { name: /^Flat/ }));
+        await userEvent.click(button());
+        expect(await screen.findByText(/basemap tiles are off in Settings/)).toBeInTheDocument();
+        expect(fetched).not.toHaveBeenCalled();
+      } finally {
+        useInteractionStore.setState({ basemapEnabled: true });
+        fetched.mockRestore();
+      }
     });
 
     async function withHeldDraft() {

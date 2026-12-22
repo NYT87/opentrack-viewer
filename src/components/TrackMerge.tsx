@@ -57,6 +57,7 @@ export function TrackMerge({
   onEditActivity,
   draftId,
   onPlannedTrack,
+  onRecording,
 }: {
   onEditActivity: (activity: Activity) => string | undefined;
   /** The planned track open now, if any: files picked while it is open go into it. */
@@ -67,6 +68,8 @@ export function TrackMerge({
    * nothing when that track has since been replaced, so none was added.
    */
   onPlannedTrack: (sources: MergeSource[], forDraftId: string | undefined) => PlannedTrackOutcome | undefined;
+  /** Hears whether a recording is open here, which the page itself does not hold. */
+  onRecording?: (open: boolean) => void;
 }) {
   const units = useInteractionStore((state) => state.unitSystem);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -137,6 +140,9 @@ export function TrackMerge({
         : undefined;
     return { ready, result };
   }, [entries]);
+  const hasRecording = ready.length > 0;
+  useEffect(() => onRecording?.(hasRecording), [hasRecording, onRecording]);
+  const inHeader = draftId !== undefined || hasRecording;
   const reading = entries.filter((entry) => entry.status === 'reading').length;
   const refused = entries.filter((entry): entry is Extract<Entry, { status: 'refused' }> => entry.status === 'refused');
   const keyOf = (part: MergePart) => ready[part.sourceIndex]?.key;
@@ -157,11 +163,13 @@ export function TrackMerge({
           track instead, as places to edit. Everything is read in this tab; nothing is uploaded.
         </p>
       )}
+      {inHeader && <p>Add more files with the upload button at the top of the page.</p>}
       <FileDropZone
         acceptedExtensions={SUPPORTED_FORMATS}
         onFiles={(files) => void addFiles(files)}
         testId="track-input"
         multiple
+        inHeader={inHeader}
       />
       {planned && <p role="status">{planned}</p>}
       {reading > 0 && (

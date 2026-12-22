@@ -6,6 +6,9 @@ import { allLines, type KmlProject } from './kmlLayers';
 /** What the Route Builder's source list shows for a track that came from the KML layers page (AV-1504). */
 export const KML_LAYERS_SOURCE = 'KML layers';
 
+/** Google My Maps writes altitude 0 for a line it has no height for: a line all at 0 has none. */
+const withoutZeros = (coords: KmlCoord[]) => (coords.every((c) => !c[2]) ? coords.map((c) => c.slice(0, 2)) : coords);
+
 /**
  * AV-1503 / AV-1504 (TD-118, TD-119). The picked lines, in pick order, joined as *Join* joins them
  * (`joinPieces`), as one untimed `Activity`: each KML altitude that is a number is the point's
@@ -16,7 +19,7 @@ export function pickedLinesToActivity(project: KmlProject, ids: number[]): Activ
   const all = allLines(project);
   const picked = ids.flatMap((id) => all.find((x) => x.feature.id === id)?.feature ?? []).filter((f) => f.coords?.length);
   if (!picked.length) return undefined;
-  const points: ActivityPoint[] = joinPieces(picked.map((f) => f.coords!)).map(([lon, lat, alt], index) => ({
+  const points: ActivityPoint[] = joinPieces(picked.map((f) => withoutZeros(f.coords!))).map(([lon, lat, alt], index) => ({
     index,
     lat,
     lon,

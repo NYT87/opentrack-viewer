@@ -913,11 +913,12 @@ describe('one input for the video and the activity (AV-1014)', () => {
     expect(files.getByText('Drop a video, an activity, or both')).toBeInTheDocument();
     expect(files.getByText('MP4 or MOV; GPX, FIT, TCX or KML. Or choose them.')).toBeInTheDocument();
 
-    // A video without telemetry: it asks for the activity.
+    // A video without telemetry: the box gives way to the header's button, and the section asks for the activity.
     await userEvent.upload(screen.getByTestId('overlay-file-input'), heroVideo());
     await inSlot('Video', 'GH010042.mp4');
-    expect(files.getByText('Drop the activity for this video')).toBeInTheDocument();
-    expect(files.getByText('GPX, FIT, TCX or KML. Or choose one.')).toBeInTheDocument();
+    expect(files.getByText(/Add the activity for this video/)).toBeInTheDocument();
+    expect(files.queryByText(/^Drop /)).not.toBeInTheDocument();
+    expect(within(document.querySelector<HTMLElement>('.shell__header')!).getByRole('button', { name: 'Add files' })).toBeInTheDocument();
 
     // Both held: the input gives way to the two lines.
     await userEvent.upload(screen.getByTestId('overlay-file-input'), gpxFile());
@@ -1132,8 +1133,8 @@ describe('one input for the video and the activity (AV-1014)', () => {
     await userEvent.click(within(screen.getByRole('group', { name: 'Activity' })).getByRole('button', { name: 'Remove' }));
     expect(freshStore.getState().source.video?.file.name).toBe('GH010043.mp4');
     expect(freshStore.getState().source.activity).toBeUndefined();
-    expect(screen.getByText('Drop the activity for this video')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Drop the activity/ })).toHaveFocus());
+    expect(screen.getByText(/Add the activity for this video/)).toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Files' })).getByRole('heading', { name: 'Files' })).toHaveFocus());
   }, 60_000);
 
   it('takes only a video from "Add a video", and names an activity it refuses', async () => {

@@ -5,16 +5,20 @@ import {
   addLayer,
   addPointFeature,
   addSource,
+  addTrackFile,
   allLines,
   deleteFeatures,
   deleteSource,
   renameFeature,
+  reorderFeature,
   renameSource,
   splitLineAt,
   splitTracks,
   exportKml,
   joinTracks,
   mergeLayers,
+  moveLinePoint,
+  removeLinePoint,
   moveTicked,
   openKml,
   type KmlProject,
@@ -168,6 +172,21 @@ describe('splitting a line where it was pressed', () => {
   });
 });
 
+describe('reordering the items of a layer', () => {
+  it('puts an item at a place in its own layer, stops at the ends, and the export follows', () => {
+    const line = [[0, 0], [1, 1]];
+    const p = addTrackFile(addTrackFile(EMPTY_PROJECT, 'a.gpx', 'A', [line, line, line]), 'b.gpx', 'B', [line]);
+    const [first, , last] = p.layers[0]!.features;
+    const names = (q: KmlProject) => q.layers[0]!.features.map((f) => f.name);
+    const next = reorderFeature(p, first!.id, 1);
+    expect(names(next)).toEqual(['A (2)', 'A (1)', 'A (3)']);
+    expect(next.layers[1]).toBe(p.layers[1]);
+    expect(names(reorderFeature(p, last!.id, -5))).toEqual(['A (3)', 'A (1)', 'A (2)']);
+    expect(reorderFeature(p, last!.id, 9)).toBe(p);
+    expect(names(openKml(EMPTY_PROJECT, exportKml(next), 'out.kml').project)).toEqual(names(next));
+  });
+});
+
 describe('renaming an item', () => {
   it('renames an imported item in the export too, and one made here', () => {
     const opened = openKml(EMPTY_PROJECT, route, 'a.kml').project;
@@ -181,5 +200,39 @@ describe('renaming an item', () => {
     expect(names).toContain('Café & <bar>');
     expect(names).toContain('New');
     expect(names).not.toContain(imported.name);
+  });
+});
+
+describe('editing the points of a line', () => {
+  it('moves one point, keeping its altitude, and the export carries it with the placemark\'s style', () => {
+    const p = openKml(EMPTY_PROJECT, route, 'a.kml').project;
+    const line = p.layers[0]!.features[0]!;
+    const next = moveLinePoint(p, line.id, 1, [2.5, 41.5]);
+    const moved = [2.5, 41.5, ...line.coords![1]!.slice(2)];
+    expect(next.layers[0]!.features[0]!.coords).toEqual(line.coords!.with(1, moved));
+    expect(p.layers[0]!.features[0]).toBe(line);
+
+    const saved = openKml(EMPTY_PROJECT, exportKml(next), 'out.kml').project.layers[0]!.features[0]!;
+    expect(saved.coords).toEqual(line.coords!.with(1, moved));
+    expect(saved.xml!.includes('styleUrl')).toBe(line.xml!.includes('styleUrl'));
+  });
+
+  it('removes one point, in the export too, and keeps two', () => {
+    const p = openKml(EMPTY_PROJECT, route, 'a.kml').project;
+    const { id, coords } = p.layers[0]!.features[0]!;
+    let next = removeLinePoint(p, id, 1);
+    expect(openKml(EMPTY_PROJECT, exportKml(next), 'o.kml').project.layers[0]!.features[0]!.coords).toEqual([coords![0], ...coords!.slice(2)]);
+    next = removeLinePoint(removeLinePoint(next, id, 0), id, 0);
+    expect(next.layers[0]!.features[0]!.coords).toHaveLength(2);
+    expect(removeLinePoint(next, id, 0)).toBe(next);
+  });
+
+  it('splits at a numbered point, on the right pass of an out-and-back, and not at an end', () => {
+    const coords = [[0, 0], [0, 1], [0, 2], [0, 1], [0, 0]];
+    const p = addTrackFile(EMPTY_PROJECT, 'a.gpx', 'Out and back', [coords]);
+    const { id } = p.layers[0]!.features[0]!;
+    expect(splitLineAt(p, id, 3).layers[0]!.features.map((f) => f.coords)).toEqual([coords.slice(0, 4), coords.slice(3)]);
+    expect(splitLineAt(p, id, 0)).toBe(p);
+    expect(splitLineAt(p, id, 4)).toBe(p);
   });
 });

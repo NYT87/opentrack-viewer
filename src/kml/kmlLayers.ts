@@ -254,7 +254,18 @@ export function moveTicked(project: KmlProject, target: MoveTarget): KmlProject 
   return { ...p, layers: dropEmptied(p.layers, layers) };
 }
 
-/** Removes features by id, and any layer left empty. */
+/** Puts an item at place `to` (from 0) among its layer's items; past an end, at that end. */
+export function reorderFeature(project: KmlProject, id: number, to: number): KmlProject {
+  const layer = project.layers.find((l) => l.features.some((f) => f.id === id));
+  if (!layer) return project;
+  const from = layer.features.findIndex((f) => f.id === id);
+  const at = Math.max(0, Math.min(layer.features.length - 1, to));
+  if (at === from) return project;
+  const features = layer.features.filter((f) => f.id !== id);
+  features.splice(at, 0, layer.features[from]!);
+  return { ...project, layers: project.layers.map((l) => (l === layer ? { ...l, features } : l)) };
+}
+
 /** Renames an item; an imported one has its kept `<Placemark>` renamed too, so export carries the new name. */
 export function renameFeature(project: KmlProject, id: number, name: string): KmlProject {
   const rename = (f: KmlFeature): KmlFeature => {
@@ -269,6 +280,7 @@ export function renameFeature(project: KmlProject, id: number, name: string): Km
   return { ...project, layers: project.layers.map((l) => ({ ...l, features: l.features.map(rename) })) };
 }
 
+/** Removes features by id, and any layer left empty. */
 export function deleteFeatures(project: KmlProject, ids: number[]): KmlProject {
   return { ...project, layers: dropEmptied(project.layers, project.layers.map((l) => ({ ...l, features: l.features.filter((f) => !ids.includes(f.id)) }))) };
 }
@@ -297,16 +309,40 @@ export function addPointFeature(project: KmlProject, target: MoveTarget, name: s
   return addFeatures({ ...project, nextId: project.nextId + 1 }, target, 'My points', [point]);
 }
 
+/** Gives a line other points; an imported line's kept `<Placemark>` follows, so export carries them. */
+export function setLineCoords(project: KmlProject, id: number, coords: KmlCoord[]): KmlProject {
+  const set = (f: KmlFeature): KmlFeature => {
+    if (f.id !== id || f.geom !== 'Line') return f;
+    if (!f.xml) return { ...f, coords };
+    const doc = new DOMParser().parseFromString(f.xml, 'application/xml');
+    doc.querySelector('LineString coordinates')!.textContent = coords.map((c) => c.join(',')).join(' ');
+    return { ...f, coords, xml: new XMLSerializer().serializeToString(doc) };
+  };
+  return { ...project, layers: project.layers.map((l) => ({ ...l, features: l.features.map(set) })) };
+}
+
+/** Moves one point of a line, keeping its altitude. */
+export const moveLinePoint = (project: KmlProject, id: number, index: number, [lon, lat]: [number, number]): KmlProject =>
+  setLineCoords(project, id, lineCoords(project, id).map((c, i) => (i === index ? [lon, lat, ...c.slice(2)] : c)));
+
+/** Takes one point out of a line, its neighbours joined. Unchanged when the line has only two. */
+export function removeLinePoint(project: KmlProject, id: number, index: number): KmlProject {
+  const coords = lineCoords(project, id);
+  return coords.length > 2 && coords[index] ? setLineCoords(project, id, coords.filter((_, i) => i !== index)) : project;
+}
+
 /**
- * Splits a line in two where `at` falls on it, in its own layer: the first half
+ * Splits a line in two in its own layer, where the place `at` falls on it or at
+ * its point number `at` (a track can pass one place twice): the first half
  * keeps its id, the second takes a new one. Unchanged when `at` is at an end.
  */
-export function splitLineAt(project: KmlProject, id: number, at: KmlCoord): KmlProject {
+export function splitLineAt(project: KmlProject, id: number, at: KmlCoord | number): KmlProject {
   let nextId = project.nextId;
   const layers = project.layers.map((l) => {
     const i = l.features.findIndex((f) => f.id === id && f.geom === 'Line');
     const f = l.features[i];
-    const halves = f?.coords && cutLine(f.coords, at);
+    const halves = f?.coords && (typeof at !== 'number' ? cutLine(f.coords, at)
+      : at > 0 && at < f.coords.length - 1 ? [f.coords.slice(0, at + 1), f.coords.slice(at)] : undefined);
     if (!f || !halves) return l;
     // The file's own placemark no longer matches either half, so neither keeps it.
     const pieces: KmlFeature[] = halves.map((coords, k) => ({ id: k === 0 ? f.id : nextId++, geom: 'Line', coords, name: `${f.name} (${k + 1})`, hidden: f.hidden }));

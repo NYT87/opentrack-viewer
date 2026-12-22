@@ -1434,3 +1434,49 @@ describe('the elevation chart (AV-1503)', () => {
     expect(screen.queryByRole('region', { name: 'Elevation profile' })).not.toBeInTheDocument();
   });
 });
+
+describe('dragging a point with Shift held', () => {
+  it('moves the point as one edit, and leaves a press without Shift to the map', async () => {
+    window.location.hash = `#${ROUTES.routeBuilder}`;
+    render(<App />);
+    expect(screen.getByText(/^Plan a track:/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Start a blank track' }));
+    // The introduction goes with a track open; the page keeps its heading.
+    expect(screen.queryByText(/^Plan a track:/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Route Builder' })).toBeInTheDocument();
+    act(() => {
+      for (const lon of [1, 2, 3]) useRouteDraftStore.getState().addPoint({ lat: 40, lon });
+    });
+    await waitFor(() => expect(FakeMap.instances.length).toBeGreaterThan(0));
+    const map = latestMap();
+    act(() => map.completeStyleLoad());
+    const points = () => useRouteDraftStore.getState().draft!.points;
+    const { id } = points()[1]!;
+    map.queryRenderedFeatures.mockReturnValue([{ properties: { id }, geometry: { type: 'Point', coordinates: [2, 40] } }]);
+    const preventDefault = vi.fn();
+    const drag = (shiftKey: boolean) =>
+      act(() => {
+        map.emit('mousedown', { point: { x: 0, y: 0 }, lngLat: { lng: 2, lat: 40 }, originalEvent: { button: 0, shiftKey }, preventDefault }, 'draft-point');
+        map.emit('mousemove', { point: { x: 30, y: 30 }, lngLat: { lng: 2.5, lat: 41 } });
+      });
+    const line = () => (map.getSource('draft-drag')?.data as { features: { geometry: { coordinates: number[][] } }[] }).features[0]?.geometry.coordinates;
+
+    drag(false);
+    act(() => void window.dispatchEvent(new Event('mouseup')));
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(points()[1]).toMatchObject({ lat: 40, lon: 2 });
+
+    drag(true);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    // While it is dragged the line to its neighbours is shown, and nothing is edited yet.
+    expect(line()!.map((c) => c.slice(0, 2))).toEqual([[1, 40], [2.5, 41], [3, 40]]);
+    expect(points()[1]).toMatchObject({ lat: 40, lon: 2 });
+    act(() => void window.dispatchEvent(new Event('mouseup')));
+    expect(points()[1]).toMatchObject({ id, lat: 41, lon: 2.5 });
+    expect(line()).toBeUndefined();
+    expect(screen.getByText(/Selected: point 2 of 3/)).toBeInTheDocument();
+
+    act(() => void useRouteDraftStore.getState().undo());
+    expect(points()[1]).toMatchObject({ lat: 40, lon: 2 });
+  });
+});

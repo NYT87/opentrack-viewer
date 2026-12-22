@@ -18,12 +18,16 @@ import {
   deleteSource,
   renameSource,
   renameFeature,
+  reorderFeature,
   deleteFeatures,
   exportKml,
   joinTracks,
   lineColor,
   POINT_COLOR,
   mergeLayers,
+  moveLinePoint,
+  removeLinePoint,
+  setLineCoords,
   moveTicked,
   openKml,
   splitTracks,
@@ -38,6 +42,7 @@ import { isZip, readKmz } from '../kml/kmz';
 import { activityToKmlLines, pickedLinesToActivity } from '../kml/kmlActivity';
 import { parseActivityFile } from '../parsers';
 import { SUPPORTED_FORMATS } from '../parsers/detectFormat';
+import { fillElevations } from '../elevation/terrainElevation';
 import { draftFromActivity } from '../domain/routeDraft';
 import { useInteractionStore } from '../state/interactionStore';
 import { useRouteDraftStore } from '../state/routeDraftStore';
@@ -114,6 +119,10 @@ export function KmlLayersPage() {
   const clearDraft = useRouteDraftStore((state) => state.clear);
   /** AV-1504. Open while the reader chooses what to do with the draft the Route Builder already holds. */
   const [handOver, setHandOver] = useState(false);
+  /** Elevation being looked up for the hand-over; stopped when the page is left. */
+  const [lookingUp, setLookingUp] = useState(false);
+  const lookup = useRef<AbortController>(undefined);
+  useEffect(() => () => lookup.current?.abort(), []);
   /** AV-1503. The chart's cursor, kept with the activity it was read from so an edit cannot leave it on another track. */
   const [hover, setHover] = useState<{ track: unknown; index: number }>();
   const [project, setProject] = useState<KmlProject>(EMPTY_PROJECT);
@@ -129,6 +138,15 @@ export function KmlLayersPage() {
   const [highlight, setHighlight] = useState<number>();
   /** A place right-clicked on the map, while its name and layer are chosen. */
   const [placing, setPlacing] = useState<{ at: [number, number]; name: string; line?: { id: number; name: string } }>();
+  /** The point selected on the picked line. */
+  const [selPoint, setSelPoint] = useState<{ id: number; index: number }>();
+  /** The line the Edit points panel is open for. */
+  const [panelFor, setPanelFor] = useState<number>();
+  /** Every point moved or removed, as the line before and after it, latest last, for Undo. */
+  const [pointEdits, setPointEdits] = useState<{ id: number; before: KmlCoord[]; after: KmlCoord[] }[]>([]);
+  const editButton = useRef<HTMLButtonElement>(null);
+  /** Where the arrow keys put an item, for a screen reader. */
+  const [moved, setMoved] = useState('');
   const mapRef = useRef<HTMLElement>(null);
   const [view, setView] = useState<{ key: number; box: [number, number, number, number] }>();
   /** A place clicked on the elevation chart, for the map to centre on; a new array each click, so the same place centres again. */
@@ -154,6 +172,16 @@ export function KmlLayersPage() {
   const lines = allLines(project);
   const liveSel = selLines.filter((id) => lines.some((x) => x.feature.id === id));
 
+  // The one line picked has a handle on each point. Only while shown: otherwise they would float over nothing.
+  const edited = liveSel.length === 1 ? lines.find(({ feature: f, layer: l }) => f.id === liveSel[0] && !f.hidden && !l.hidden)?.feature : undefined;
+  const panelOpen = !!edited && panelFor === edited.id;
+  // A split leaves the first half shorter than the selection.
+  const selected = edited && selPoint?.id === edited.id ? Math.min(selPoint.index, edited.coords!.length - 1) : undefined;
+  const editIndex = selected ?? 0;
+  // Only while the line is as that edit left it: once split or deleted, there is nothing to take back.
+  const lastEdit = pointEdits.at(-1);
+  const canUndoEdit = !!lastEdit && lines.some((x) => x.feature.id === lastEdit.id && x.feature.coords === lastEdit.after);
+
   /** Every edit goes through here. */
   const commit = (next: KmlProject, notice?: string) => {
     setProject(next);
@@ -170,6 +198,14 @@ export function KmlLayersPage() {
       return { ...l, features, hidden: features.every((f) => f.hidden) };
     });
   const fitTo = (coords: KmlCoord[]) => coords.length && setView((v) => ({ key: (v?.key ?? 0) + 1, box: boxOf(coords) }));
+
+  /** Brings the map into view on an item: a line whole, a point in the centre at the zoom there is. */
+  const showOnMap = (f: KmlFeature) => {
+    if (f.geom === 'Line') fitTo(f.coords!);
+    else setCenterOn([f.coords![0]![0]!, f.coords![0]![1]!]);
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    mapRef.current?.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  };
 
   const openFiles = async (files: File[]) => {
     // AV-1501 (TD-116). A KMZ (by name, or by its ZIP signature, so a KMZ saved as .kml still opens) is unpacked to its KML.
@@ -225,6 +261,74 @@ export function KmlLayersPage() {
     fitTo(added);
   };
 
+  const coordsOf = (p: KmlProject, id: number) => allLines(p).find((x) => x.feature.id === id)?.feature.coords;
+  /** Commits an edit of a line's points, kept for Undo. */
+  const editLine = (id: number, change: (p: KmlProject) => KmlProject) => {
+    const before = coordsOf(latest.current, id);
+    if (!before) return;
+    const next = change(latest.current);
+    setPointEdits((edits) => [...edits, { id, before, after: coordsOf(next, id)! }]);
+    commit(next);
+  };
+  const movePoint = (id: number, index: number, at: [number, number]) => editLine(id, (p) => moveLinePoint(p, id, index, at));
+  const removePoint = (id: number, index: number) => {
+    const count = coordsOf(project, id)!.length;
+    if (count <= 2) return commit(project, 'A track needs two points: delete the whole track instead.');
+    editLine(id, (p) => removeLinePoint(p, id, index));
+    // The next point takes its place, so another press goes on along the track.
+    setSelPoint({ id, index: Math.min(index, count - 2) });
+  };
+  const undoEdit = () => {
+    if (!lastEdit) return;
+    setPointEdits((edits) => edits.slice(0, -1));
+    commit(setLineCoords(project, lastEdit.id, lastEdit.before));
+  };
+
+  // Delete (Backspace is the key a Mac calls delete) removes the selected point, unless a text field or a dialog has it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const index = panelOpen ? editIndex : selected;
+      if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.repeat || !edited || index === undefined) return;
+      if (e.target instanceof Element && e.target.closest('input:not([type="checkbox"], [type="range"]), select, textarea')) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      removePoint(edited.id, index);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  /** `at`: a place on the line, or the number of one of its points. */
+  const splitLine = (line: { id: number; name: string }, at: KmlCoord | number) => {
+    const next = splitLineAt(project, line.id, at);
+    commit(next, next === project ? 'That is the end of the track: there is nothing to split.' : `Split ${line.name} in two.`);
+  };
+
+  /** Drags an item's row by its grip: it takes its place among the others as the pointer passes their middles. */
+  const dragItem = (e: React.PointerEvent<HTMLElement>, id: number) => {
+    if (e.button !== 0) return;
+    const row = e.currentTarget.closest('li')!;
+    const { pointerId } = e;
+    const drag = (move: PointerEvent) => {
+      if (move.pointerId !== pointerId) return;
+      const above = [...row.parentElement!.children].filter((other) => {
+        const box = other.getBoundingClientRect();
+        return other !== row && box.top + box.height / 2 < move.clientY;
+      });
+      setProject((p) => reorderFeature(p, id, above.length));
+    };
+    const stop = (end: PointerEvent) => {
+      if (end.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', drag);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    // On the window: the row moves in the page as it is dragged, which would end a pointer capture.
+    window.addEventListener('pointermove', drag);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
+
   const deleteItem = (source: string, l: KmlLayer, i: number) => {
     const near = l.features[i + 1] ?? l.features[i - 1];
     focusAfter.current = [near && `item-${near.id}`, `layer-${l.id}`, `file-${source}`].filter(Boolean) as string[];
@@ -232,16 +336,24 @@ export function KmlLayersPage() {
     commit(deleteFeatures(project, [l.features[i]!.id]));
   };
 
-  /** Opens the point's layer, so its row is there to highlight and scroll to. */
+  /** Opens an item's layer, so its row is there to see. */
+  const openLayerOf = (id: number) =>
+    setProject((p) => ({ ...p, layers: p.layers.map((l) => (!l.open && l.features.some((f) => f.id === id) ? { ...l, open: true } : l)) }));
   const showPoint = (id: number) => {
     setHighlight(id);
-    setProject((p) => ({ ...p, layers: p.layers.map((l) => (!l.open && l.features.some((f) => f.id === id) ? { ...l, open: true } : l)) }));
+    openLayerOf(id);
   };
   useEffect(() => {
     if (highlight !== undefined) document.querySelector(`[data-item="${highlight}"]`)?.scrollIntoView?.({ block: 'nearest' });
   }, [highlight]);
 
   const toggleLine = (id: number) => setSelLines((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+
+  /** Picked from the list, the layer is left as it is: opening it would push the list from under the pointer. */
+  const pickOnMap = (id: number) => {
+    if (!liveSel.includes(id)) openLayerOf(id);
+    toggleLine(id);
+  };
 
   // The picked lines as the one track Join would make (AV-1503): charted here, handed over by AV-1504.
   const picked = useMemo(() => pickedLinesToActivity(project, liveSel), // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -250,16 +362,34 @@ export function KmlLayersPage() {
   const marker: [number, number] | undefined = hoverPoint ? [hoverPoint.lon!, hoverPoint.lat!] : undefined;
 
   /** AV-1504. Through the Route Builder's own import, then to its page; a refusal is said here and nothing moves. */
-  const openInBuilder = (replace: boolean) => {
+  const openInBuilder = async (replace: boolean) => {
     setHandOver(false);
     if (!picked) return;
     // Checked before the held draft is let go, so a refusal cannot cost the reader their draft.
     const check = draftFromActivity(picked);
     if (!check.ok) return commit(project, check.error.message);
+    let track = picked;
+    let elevationNote: string | undefined;
+    if (picked.points.some((p) => p.elevationMeters === undefined)) {
+      if (!basemapEnabled) elevationNote = 'Some or all of this track has no elevation. It was not looked up, because basemap tiles are off in Settings.';
+      else {
+        const { signal } = (lookup.current = new AbortController());
+        setLookingUp(true);
+        try {
+          track = await fillElevations(picked, signal);
+          elevationNote = 'Elevation the track did not have was estimated from terrain tiles (Mapzen, AWS Open Data, USGS, Copernicus and others).';
+        } catch {
+          elevationNote = 'Some or all of this track has no elevation, and it could not be looked up.';
+        }
+        // The page was left meanwhile: the reader is not pulled to another.
+        if (signal.aborted) return;
+        setLookingUp(false);
+      }
+    }
     if (replace) clearDraft();
-    const result = importTrack(picked);
+    const result = importTrack(track);
     if (!result.ok) return commit(project, result.error.message);
-    navigate(ROUTES.routeBuilder);
+    navigate(ROUTES.routeBuilder, { state: { draftId: result.value.id, elevationNote } });
   };
 
   const data = useMemo<FeatureCollection>(() => {
@@ -307,19 +437,22 @@ export function KmlLayersPage() {
   );
 
   return (
-    <main className="page">
+    <main className={project.sources.length > 0 ? 'page page--kml is-workspace' : 'page page--kml'}>
       <div className="page__inner">
-        <header className="page__header">
-          <h2 className="page__title">KML layers</h2>
-          <p className="page__intro">
-            Open KML or KMZ files, such as Google My Maps or Google Earth exports, or GPX, TCX and FIT tracks, and tidy them into one: merge layers, move
-            items between them, split tracks where they share a road, join pieces into a new track,
-            and save each file as KML. Everything happens in this browser tab; nothing is uploaded.
-          </p>
-        </header>
+        {project.sources.length === 0 && (
+          <header className="page__header">
+            <h2 className="page__title">KML layers</h2>
+            <p className="page__intro">
+              Open KML or KMZ files, such as Google My Maps or Google Earth exports, or GPX, TCX and FIT tracks, and tidy them into one: merge layers, move
+              items between them, split tracks where they share a road, join pieces into a new track,
+              and save each file as KML. Everything happens in this browser tab; nothing is uploaded.
+            </p>
+          </header>
+        )}
 
         <FileDropZone
           testId="kml-input"
+          inHeader={project.sources.length > 0}
           acceptedExtensions={[...new Set(['kml', 'kmz', ...SUPPORTED_FORMATS])]}
           multiple
           onFiles={(files) => void openFiles(files)}
@@ -343,13 +476,52 @@ export function KmlLayersPage() {
           <>
             <section className="box" aria-label="KML map" ref={mapRef}>
               <Suspense fallback={<MapPlaceholder reason="loading" />}>
-                <KmlMap data={data} basemapEnabled={basemapEnabled} view={view} onLineClick={toggleLine} marker={marker} centerOn={centerOn}
+                <KmlMap data={data} basemapEnabled={basemapEnabled} view={view} onLineClick={panelOpen ? () => {} : pickOnMap} marker={marker} centerOn={centerOn}
+                  edit={edited && {
+                    coords: edited.coords!,
+                    selected: panelOpen ? editIndex : selected,
+                    onSelect: (index) => setSelPoint({ id: edited.id, index }),
+                    onMove: (index, at) => movePoint(edited.id, index, at),
+                  }}
                   onPointClick={showPoint} onContextMenu={(at, lineId) => {
                     const line = lines.find((x) => x.feature.id === lineId)?.feature;
                     setPlacing({ at, name: 'New point', line: line && { id: line.id, name: line.name } });
                   }} />
               </Suspense>
             </section>
+
+            {panelOpen && (
+              <section className="prose" aria-label="Edit points">
+                <h3 className="prose__title">Edit the points of {edited.name}</h3>
+                <p>Drag a point on the map to move it, or select one and type its place.</p>
+                <div className="editor__fields">
+                  <label className="editor__field kml-point">
+                    <span className="summary__label">Point {editIndex + 1} of {edited.coords!.length}</span>
+                    <input type="range" aria-label="Selected point" min={1} max={edited.coords!.length} value={editIndex + 1}
+                      onChange={(e) => setSelPoint({ id: edited.id, index: Number(e.target.value) - 1 })} />
+                  </label>
+                  {(['Longitude', 'Latitude'] as const).map((label, axis) => {
+                    const point = edited.coords![editIndex]!;
+                    return (
+                      <label key={label} className="editor__field kml-coord">
+                        <span className="summary__label">{label}</span>
+                        <input key={`${edited.id}-${editIndex}-${point[axis]}`} className="input" inputMode="decimal" defaultValue={point[axis]} onKeyDown={blurOnEnter}
+                          onBlur={(e) => {
+                            const value = Number(e.target.value);
+                            if (!e.target.value.trim() || !(Math.abs(value) <= (axis === 0 ? 180 : 90))) e.target.value = String(point[axis]);
+                            else if (value !== point[axis]) movePoint(edited.id, editIndex, axis === 0 ? [value, point[1]!] : [point[0]!, value]);
+                          }} />
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="video__actions">
+                  <button type="button" className="button" onClick={() => splitLine(edited, editIndex)}>Split at this point</button>
+                  <button type="button" className="button" onClick={() => removePoint(edited.id, editIndex)}>Remove this point</button>
+                  <button type="button" className="button button--primary" onClick={() => { setPanelFor(undefined); editButton.current?.focus({ preventScroll: true }); }}>Done</button>
+                </p>
+              </section>
+            )}
 
             {picked && (
               <ElevationProfile
@@ -368,8 +540,8 @@ export function KmlLayersPage() {
               <Modal title="Open in Route Builder" closeLabel="Close" onClose={() => setHandOver(false)}>
                 <p>The Route Builder already holds a track. What should become of it?</p>
                 <p className="video__actions">
-                  <button type="button" className="button button--primary" onClick={() => openInBuilder(true)}>Replace the draft</button>
-                  <button type="button" className="button" onClick={() => openInBuilder(false)}>Add to the end of the draft</button>
+                  <button type="button" className="button button--primary" onClick={() => void openInBuilder(true)}>Replace the draft</button>
+                  <button type="button" className="button" onClick={() => void openInBuilder(false)}>Add to the end of the draft</button>
                   <button type="button" className="button" onClick={() => setHandOver(false)}>Cancel</button>
                 </p>
               </Modal>
@@ -419,8 +591,7 @@ export function KmlLayersPage() {
                 {placing.line && (
                   <p className="video__actions">
                     <button type="button" className="button button--primary" onClick={() => {
-                      const next = splitLineAt(project, placing.line!.id, placing.at);
-                      commit(next, next === project ? 'That is the end of the track: there is nothing to split.' : `Split ${placing.line!.name} in two.`);
+                      splitLine(placing.line!, placing.at);
                       setSelLines((sel) => sel.filter((x) => x !== placing.line!.id));
                       setPlacing(undefined);
                     }}>
@@ -454,6 +625,7 @@ export function KmlLayersPage() {
             )}
 
             <section className="prose" aria-label="Layers">
+              <span className="visually-hidden" role="status">{moved}</span>
               <div className="kml-row kml-file">
                 <h3 className="prose__title kml-row__name">Layers</h3>
                 <button type="button" className="icon-button kml-row__end" aria-label="Move ticked items" title="Move ticked items"
@@ -498,7 +670,8 @@ export function KmlLayersPage() {
                   <ul className="kml-list">
                     {project.layers.filter((l) => l.source === source).map((l) => (
                       <li key={l.id}>
-                        <div className="kml-row">
+                        {/* Closed, the layer stands for the picked lines in it. */}
+                        <div className={!l.open && l.features.some((f) => liveSel.includes(f.id)) ? 'kml-row kml-row--picked' : 'kml-row'}>
                           <button type="button" className="icon-button" aria-expanded={!!l.open} aria-label={`Items of ${l.name}`} title={l.open ? 'Hide items' : 'Show items'}
                             onClick={() => updateLayer(l.id, (x) => ({ ...x, open: !x.open }))}>
                             <Icon d={l.open ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} />
@@ -520,12 +693,28 @@ export function KmlLayersPage() {
                         </div>
                         {l.open && (
                           <ul className="kml-list kml-list--items">
-                            {l.features.map((f, i) => (
-                              <li key={f.id} className={f.id === highlight ? 'kml-row kml-row--highlight' : 'kml-row'} data-item={f.id}
+                            {l.features.map((f, i) => {
+                              const isPicked = liveSel.includes(f.id);
+                              return (
+                              <li key={f.id} className={`kml-row${f.id === highlight ? ' kml-row--highlight' : ''}${isPicked ? ' kml-row--picked' : ''}`} data-item={f.id}
                                 aria-current={f.id === highlight ? 'true' : undefined}>
+                                <button type="button" className="icon-button kml-row__grip" aria-label={`Reorder ${f.name}`} title="Drag to reorder, or press the up and down arrows"
+                                  disabled={l.features.length < 2} onPointerDown={(e) => dragItem(e, f.id)}
+                                  onKeyDown={(e) => {
+                                    const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+                                    if (!step) return;
+                                    e.preventDefault();
+                                    const next = reorderFeature(project, f.id, i + step);
+                                    if (next === project) return;
+                                    commit(next);
+                                    setMoved(`${f.name}: ${i + step + 1} of ${l.features.length}`);
+                                  }}>
+                                  <Icon d="M9 5v.01M15 5v.01M9 12v.01M15 12v.01M9 19v.01M15 19v.01" />
+                                </button>
                                 <input type="checkbox" aria-label={`Tick ${f.name}`} title="Shown on the map, and moved by Move" checked={!f.hidden}
                                   onChange={(e) => tickItem(l.id, f.id, e.target.checked)} />
-                                <span className="kml-row__geom" style={{ color: geomColor(f) }} role="img" aria-label={GEOM_ICON[f.geom].label} title={GEOM_ICON[f.geom].label}>
+                                <span className="kml-row__geom" style={{ color: geomColor(f) }} role="img"
+                                  aria-label={GEOM_ICON[f.geom].label + (isPicked ? ', picked' : '')} title={GEOM_ICON[f.geom].label + (isPicked ? ', picked' : '')}>
                                   <Icon d={GEOM_ICON[f.geom].d} />
                                 </span>
                                 <input key={f.name} className="input kml-row__name" aria-label="Item name" defaultValue={f.name} onKeyDown={blurOnEnter}
@@ -534,12 +723,17 @@ export function KmlLayersPage() {
                                     if (!name) e.target.value = f.name;
                                     else if (name !== f.name) commit(renameFeature(project, f.id, name));
                                   }} />
-                                <button type="button" className="icon-button kml-row__end" aria-label={`Delete ${f.name}`} title="Delete item" data-del={`item-${f.id}`}
+                                <button type="button" className="icon-button kml-row__end" aria-label={`Show ${f.name} on the map`}
+                                  title={f.coords ? 'Show on the map' : 'This shape is not drawn on the map'} disabled={!f.coords} onClick={() => showOnMap(f)}>
+                                  <Icon d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v4M12 18v4M2 12h4M18 12h4" />
+                                </button>
+                                <button type="button" className="icon-button" aria-label={`Delete ${f.name}`} title="Delete item" data-del={`item-${f.id}`}
                                   onClick={() => deleteItem(source, l, i)}>
                                   <Icon d={TRASH} />
                                 </button>
                               </li>
-                            ))}
+                              );
+                            })}
                           </ul>
                         )}
                       </li>
@@ -552,7 +746,19 @@ export function KmlLayersPage() {
             <section className="prose" aria-label="Tracks">
               <div className="kml-row kml-file">
                 <h3 className="prose__title kml-row__name">Tracks</h3>
-                <button type="button" className="icon-button kml-row__end" aria-label="Split shared roads" title="Split shared roads"
+                <button type="button" className="icon-button kml-row__end" aria-label="Edit points" title="Type the place of the picked line's points, or split the line at one"
+                  ref={editButton} aria-pressed={panelOpen} disabled={!edited}
+                  onClick={() => {
+                    setPanelFor(panelOpen ? undefined : edited?.id);
+                    if (!panelOpen) mapRef.current?.scrollIntoView?.({ block: 'start' });
+                  }}>
+                  <Icon d="M4 20l4-1L19 8l-3-3L5 16l-1 4zM14 7l3 3" />
+                </button>
+                <button type="button" className="icon-button" aria-label="Undo point edit" title="Take back the last point moved or removed"
+                  disabled={!canUndoEdit} onClick={undoEdit}>
+                  <Icon d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />
+                </button>
+                <button type="button" className="icon-button" aria-label="Split shared roads" title="Split shared roads"
                   disabled={liveSel.length < 2} onClick={() => setPicking('split')}>
                   <Icon d="M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12" />
                 </button>
@@ -561,8 +767,8 @@ export function KmlLayersPage() {
                   <Icon d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
                 </button>
                 <button type="button" className="icon-button" aria-label="Open in Route Builder"
-                  title="Open the picked lines, joined, in the Route Builder. This page's work is not kept."
-                  disabled={!picked} onClick={() => (useRouteDraftStore.getState().draft?.points.length ? setHandOver(true) : openInBuilder(false))}>
+                  title="Open the picked lines, joined, in the Route Builder, looking up any elevation they lack. This page's work is not kept."
+                  disabled={!picked || lookingUp} onClick={() => (useRouteDraftStore.getState().draft?.points.length ? setHandOver(true) : void openInBuilder(false))}>
                   <Icon d="M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7.5 15.5C12 13 8 10 16.5 9" />
                 </button>
                 <button type="button" className="icon-button" aria-label="Clear picks" title="Clear picks"
@@ -574,7 +780,8 @@ export function KmlLayersPage() {
                   <Icon d={TRASH} />
                 </button>
               </div>
-              <p>Pick lines here or on the map. The number is the order Join follows. Open in Route Builder leaves this page, and its work is not kept.</p>
+              {lookingUp && <p role="status">Looking up the track’s elevation…</p>}
+              <p>Pick lines here or on the map. The number is the order Join follows. With one line picked, drag its points on the map to move them, or press one and then Delete to remove it; Edit points types their places, or splits the line at one. A right-click on a line splits it there. Open in Route Builder leaves this page, and its work is not kept; a track without elevation has it looked up from online terrain tiles, unless basemap tiles are off in Settings.</p>
               <ul className="kml-list">
                 {lines.map(({ feature: f, layer: l }) => {
                   const n = liveSel.indexOf(f.id);
@@ -589,11 +796,7 @@ export function KmlLayersPage() {
                         <span className="kml-row__title">{f.name}</span>
                         <span className="kml-row__sub">{l.name} · {f.coords!.length} pts</span>
                       </label>
-                      <button type="button" className="icon-button" aria-label={`Zoom to ${f.name}`} title="Zoom to" onClick={() => {
-                          fitTo(f.coords!);
-                          const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-                          mapRef.current?.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-                        }}>
+                      <button type="button" className="icon-button" aria-label={`Zoom to ${f.name}`} title="Zoom to" onClick={() => showOnMap(f)}>
                         <Icon d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3" />
                       </button>
                     </li>

@@ -100,7 +100,9 @@ export function PrivacyPage() {
             </li>
             <li>
               <strong>Terrain tiles hosted on Amazon Web Services</strong> (an open elevation
-              dataset), for the map video&rsquo;s 3D terrain, when you turn it on.
+              dataset), for the map video&rsquo;s 3D terrain, when you turn it on, and for the
+              elevation of a KML layers track that has none, when you open it in the Route
+              Builder with online maps on.
             </li>
           </ul>
           <p>

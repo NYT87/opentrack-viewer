@@ -7,9 +7,11 @@ import {
   type ExpressionSpecification,
   type GeoJSONSource,
   type LngLatBoundsLike,
+  type MapLayerMouseEvent,
   type MapMouseEvent,
   type StyleSpecification,
 } from 'maplibre-gl';
+import { dragPoint, lineData } from './dragPoint';
 // MapLibre resolves its worker at runtime from `import.meta.url`, which no
 // bundler can see: once the library is bundled, the sibling worker file is not
 // emitted and the request 404s. A dead worker still draws raster tiles (they
@@ -59,6 +61,8 @@ const COLORED_SOURCE = 'activity-colored';
 const COLORED_LAYER = 'activity-colored-line';
 const EDIT_POINT_SOURCE = 'draft-points';
 const EDIT_POINT_LAYER = 'draft-point';
+/** A draft point being dragged, and the line to its neighbours. */
+const DRAG_SOURCE = 'draft-drag';
 const TIMING_SOURCE = 'timing-lines';
 const TIMING_LINE_LAYER = 'timing-lines-line';
 const TIMING_END_LAYER = 'timing-lines-end';
@@ -217,6 +221,8 @@ export interface ActivityMapProps {
   editPoints?: FeatureCollection<Point, EditPointProperties>;
   /** A press on one of `editPoints`, with its id. */
   onPointClick?: (id: string) => void;
+  /** A point of `editPoints` dragged with Shift held, with its id and the place it was let go. */
+  onPointMove?: (id: string, place: { lat: number; lon: number }) => void;
   /**
    * A press on the map itself — not on a draft point, which `onPointClick`
    * takes — with the place pressed. How the page adds a point by clicking.
@@ -293,6 +299,7 @@ export function ActivityMap({
   onRouteClick,
   editPoints,
   onPointClick,
+  onPointMove,
   onMapClick,
   timingLines,
   comparisonLines,
@@ -569,6 +576,14 @@ export function ActivityMap({
             'circle-stroke-width': 2,
           },
         });
+        map.addSource(DRAG_SOURCE, { type: 'geojson', data: EMPTY_POINTS });
+        map.addLayer({ id: 'draft-drag-line', type: 'line', source: DRAG_SOURCE, paint: { 'line-color': '#ffd166', 'line-width': 3 } });
+        map.addLayer({
+          id: 'draft-drag-point',
+          type: 'circle',
+          source: DRAG_SOURCE,
+          paint: { 'circle-radius': 8, 'circle-color': '#ffd166', 'circle-stroke-color': '#0b0f14', 'circle-stroke-width': 2 },
+        });
       }
       if (!map.getSource(TIMING_SOURCE)) {
         map.addSource(TIMING_SOURCE, { type: 'geojson', data: timingLinesRef.current ?? EMPTY_TIMING });
@@ -794,19 +809,45 @@ export function ActivityMap({
     };
   }, [isStyleReady, onCenterChange]);
 
+  // With Shift held, a draft point is dragged; without it, a drag moves the map as ever.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !isStyleReady || !onPointMove) return;
+    const handlePress = (event: MapLayerMouseEvent) => {
+      if (!event.originalEvent.shiftKey || event.originalEvent.button !== 0) return;
+      const id = pressedPointId(map, event);
+      if (id === undefined) return;
+      // The route's point indices are the draft's: its neighbours are those of its own run.
+      const index = editPointsRef.current?.features.findIndex((f) => f.properties.id === id) ?? -1;
+      const { sourceIndices, featureCollection } = routeRef.current;
+      const run = sourceIndices.findIndex((indices) => indices.includes(index));
+      const coords = featureCollection.features[run]?.geometry.coordinates ?? [];
+      const k = sourceIndices[run]?.indexOf(index) ?? 0;
+      const preview = (data: FeatureCollection) => (map.getSource(DRAG_SOURCE) as GeoJSONSource | undefined)?.setData(data);
+      dragPoint(
+        map,
+        event,
+        (at) => preview(lineData([...coords.slice(Math.max(0, k - 1), k), at, ...coords.slice(k + 1, k + 2)])),
+        (at) => {
+          if (!mapRef.current) return;
+          preview(EMPTY_POINTS);
+          if (at) onPointMove(id, { lon: at[0], lat: at[1] });
+        },
+      );
+    };
+    map.on('mousedown', EDIT_POINT_LAYER, handlePress);
+    return () => {
+      map.off('mousedown', EDIT_POINT_LAYER, handlePress);
+    };
+  }, [isStyleReady, onPointMove]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !isStyleReady || (!onPointClick && !onMapClick)) return;
 
     const handlePointClick = (event: MapMouseEvent) => {
-      // Handles overlap when zoomed out: the one nearest the press, not the one drawn on top.
-      const features = map.queryRenderedFeatures(event.point, { layers: [EDIT_POINT_LAYER] });
-      const nearest = nearestCoordinateIndex(
-        features.map((f) => (f.geometry?.type === 'Point' ? f.geometry.coordinates : [Infinity, Infinity])),
-        [wrapLongitude(event.lngLat.lng), event.lngLat.lat],
-      );
-      const id = features[nearest ?? 0]?.properties?.id;
-      if (typeof id === 'string') onPointClick?.(id);
+      const id = pressedPointId(map, event);
+      if (id !== undefined) onPointClick?.(id);
     };
     const handleMapClick = (event: MapMouseEvent) => {
       const onPoint = map.queryRenderedFeatures(event.point, { layers: [EDIT_POINT_LAYER] });
@@ -893,6 +934,17 @@ export function ActivityMap({
   );
 }
 
+/** The draft point under a press. Handles overlap when zoomed out: the one nearest the press, not the one drawn on top. */
+function pressedPointId(map: MapLibreMap, event: MapMouseEvent): string | undefined {
+  const features = map.queryRenderedFeatures(event.point, { layers: [EDIT_POINT_LAYER] });
+  const nearest = nearestCoordinateIndex(
+    features.map((f) => (f.geometry?.type === 'Point' ? f.geometry.coordinates : [Infinity, Infinity])),
+    [wrapLongitude(event.lngLat.lng), event.lngLat.lat],
+  );
+  const id = features[nearest ?? 0]?.properties?.id;
+  return typeof id === 'string' ? id : undefined;
+}
+
 /**
  * Brings a longitude from a repeated world back into [-180, 180]. One already
  * there is returned as it is, so the arithmetic cannot nudge a real coordinate.
@@ -906,7 +958,7 @@ export function wrapLongitude(lng: number): number {
  * Squared planar distance is enough to rank candidates over a single track's
  * extent; a full geodesic comparison would not change the winner.
  */
-function nearestCoordinateIndex(
+export function nearestCoordinateIndex(
   coordinates: number[][],
   target: [number, number],
 ): number | undefined {

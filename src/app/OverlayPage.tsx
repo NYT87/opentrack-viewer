@@ -850,20 +850,20 @@ function FilesSection({
   onRemoveActivity: () => void;
 }) {
   const bothHeld = Boolean(video) && Boolean(activity);
+  // Not where the reader opened the box with "Add a video", nor through a read, which keeps its input (TD-059).
+  const oneHeld = !bothHeld && !stillImage && !reading && Boolean(video ?? activity);
   // Says what it wants from what is held: the other kind, or either when empty.
   const wording = stillImage
     ? { title: 'Drop a video to draw over', subtitle: 'MP4 or MOV. Or choose one.' }
-    : video || reading
+    : reading
       ? activity
         ? // Only while the video beside it is read: with both held the input is not drawn.
           { title: 'Drop another activity to use instead', subtitle: 'GPX, FIT, TCX or KML. Or choose one.' }
         : { title: 'Drop the activity for this video', subtitle: 'GPX, FIT, TCX or KML. Or choose one.' }
-      : activity
-        ? { title: 'Drop a video to draw over', subtitle: 'MP4 or MOV. Or choose one.' }
-        : {
-            title: 'Drop a video, an activity, or both',
-            subtitle: 'MP4 or MOV; GPX, FIT, TCX or KML. Or choose them.',
-          };
+      : {
+          title: 'Drop a video, an activity, or both',
+          subtitle: 'MP4 or MOV; GPX, FIT, TCX or KML. Or choose them.',
+        };
 
   return (
     <section className="prose overlay-slot overlay-files" aria-label="Files" ref={sectionRef}>
@@ -892,9 +892,16 @@ function FilesSection({
           </button>
         </div>
       )}
+      {oneHeld && (
+        <p>
+          {video ? 'Add the activity for this video (GPX, FIT, TCX or KML)' : 'Add a video to draw over (MP4 or MOV)'} with the
+          upload button at the top of the page.
+        </p>
+      )}
       {!bothHeld && (
         <FileDropZone
           multiple
+          inHeader={oneHeld}
           acceptedExtensions={stillImage ? VIDEO_EXTENSIONS : KIND_ACCEPTED}
           // TD-088: the page tells a file by its content first, so a GPX named ride.txt is taken; the extensions stay the picker's hint.
           classify="none"

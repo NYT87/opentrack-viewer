@@ -135,6 +135,9 @@ body {
   .shell__close { padding: 6px 8px; font-size: var(--text-control); }
   .tools__button { padding: 6px 8px; }
   .shell__header { gap: 12px; }
+  /* With an upload button as well as Close activity, the row can be too narrow for them all. */
+  .shell__header:has(.shell__upload > *) { flex-wrap: wrap; }
+  .shell__header:has(.shell__upload > *) .shell__actions { margin-left: auto; }
 }
 .shell__brand:hover { color: var(--accent); }
 .shell__brand:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
@@ -156,6 +159,7 @@ body {
 .icon-button:hover { color: var(--text); border-color: var(--accent); }
 .icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .shell__actions { display: flex; align-items: center; gap: 14px; }
+.shell__upload { display: contents; }
 
 .shell__body { display: flex; flex: 1 0 auto; }
 
@@ -1736,6 +1740,7 @@ main h2[tabindex='-1']:focus-visible { outline: 2px solid var(--accent); outline
    like the overlay preview, the map filling it. Route only paints the frame in
    the page's own surface colour, read by the map when it is made. */
 .page--map-video.is-workspace .page__inner { max-width: 1180px; }
+.page--kml.is-workspace .page__inner { max-width: 1180px; }
 .map-video-preview__frame {
   --map-video-background: #11161c;
   position: relative;
@@ -1916,6 +1921,12 @@ input[type='range'].privacy-trim__handle { appearance: none; -webkit-appearance:
 .kml-row__order { font-weight: 700; }
 .kml-row__swatch { width: 12px; height: 12px; border-radius: 2px; flex: none; }
 .kml-tol { width: 4.5em; }
+/* `none`: a finger on the grip drags the row, not the page. */
+.kml-row__grip { cursor: grab; touch-action: none; border-color: transparent; }
+.kml-row__grip svg { stroke-width: 3; }
+.kml-point { flex: 1 1 16rem; }
+.kml-point input { width: 100%; }
+.kml-coord input { width: 16ch; }
 /* The point pressed on the map. */
 .kml-row--highlight { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 /* A row's buttons sit at its right edge, so file and layer deletes line up. */
@@ -1925,6 +1936,10 @@ input[type='range'].privacy-trim__handle { appearance: none; -webkit-appearance:
 /* An item's kind, in its map colour; a shape the map cannot draw stays muted. */
 .kml-row__geom { display: inline-flex; flex: none; color: var(--text-muted); }
 .kml-row__geom svg { width: 18px; height: 18px; }
+/* A line picked in Tracks or on the map: its row tinted, its glyph a badge in the line's colour. */
+.kml-row--picked { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 2px; }
+.kml-row--picked .kml-row__geom { border-radius: 6px; box-shadow: 0 0 0 4px currentColor; background: currentColor; }
+.kml-row--picked .kml-row__geom svg { stroke: #fff; stroke-width: 3; }
 /* A track is always two lines: its name, then its layer and size in one muted style. */
 .kml-row__title, .kml-row__sub { display: block; overflow-wrap: anywhere; }
 .kml-row__sub { font-size: var(--text-label); color: var(--text-muted); }
