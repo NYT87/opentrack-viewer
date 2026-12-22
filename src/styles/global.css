@@ -161,6 +161,16 @@ body {
 .shell__actions { display: flex; align-items: center; gap: 14px; }
 .shell__upload { display: contents; }
 
+.shell__update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
 .shell__body { display: flex; flex: 1 0 auto; }
 
 .shell__lead { display: flex; align-items: center; gap: 16px; min-width: 0; }

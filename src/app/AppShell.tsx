@@ -6,6 +6,7 @@ import { SettingsModal } from '../components/SettingsModal';
 import { ColumnMappingDialog } from '../components/ColumnMappingDialog';
 import { SiteFooter } from '../components/SiteFooter';
 import { useActivityStore } from '../state/activityStore';
+import { useAppUpdateStore } from './appUpdate';
 import { ROUTES, TOOLS_ITEMS } from './routes';
 import { useAppTheme } from './useAppTheme';
 import { useRouteMetadata } from './useRouteMetadata';
@@ -60,6 +61,7 @@ export function AppShell() {
 
   const activity = useActivityStore((state) => state.activity);
   const clear = useActivityStore((state) => state.clear);
+  const { reload: updateNow, dismiss: dismissUpdate } = useAppUpdateStore();
 
   // Modal state lives here rather than in the router, so opening settings
   // leaves the route and the mounted viewer untouched (AV-007).
@@ -113,6 +115,18 @@ export function AppShell() {
           <SettingsIconButton onClick={() => setIsSettingsOpen(true)} />
         </div>
       </header>
+
+      {updateNow && (
+        <div className="shell__update" role="status">
+          <span>A new version is ready. Reloading closes any open files and loses unsaved work.</span>
+          <button type="button" className="button button--primary" onClick={updateNow}>
+            Reload
+          </button>
+          <button type="button" className="button" onClick={dismissUpdate}>
+            Later
+          </button>
+        </div>
+      )}
 
       {/*
         The header is a fixed band; everything below it scrolls as one region

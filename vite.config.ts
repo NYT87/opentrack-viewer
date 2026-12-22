@@ -122,8 +122,9 @@ export default defineConfig({
      * (plan §5). Offline map tiles remain a separate project (TD-005).
      */
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // src/app/appUpdate.ts registers it, and says when a new version takes over.
+      registerType: 'prompt',
+      injectRegister: null,
       manifest: false,
       workbox: {
         // Everything the build emits is first-party and static, including the
@@ -140,6 +141,9 @@ export default defineConfig({
         // AV-1031. A font's licence file opens in a tab: it is the file, not the app's shell.
         navigateFallbackDenylist: [/\/fonts\//],
         runtimeCaching: [],
+        // A first visit works offline without a reload.
+        clientsClaim: true,
+        importScripts: ['sw-takeover.js'],
         cleanupOutdatedCaches: true,
       },
     }),
