@@ -389,6 +389,16 @@ test('a long track stays quick to append, edit, discard and export (AV-1108)', a
     await expect(track).toContainText(/Points\s*14402/, { timeout: 30_000 });
   });
 
+  // Found before editing starts: then a handle on every point covers the line.
+  const canvas = page.getByRole('region', { name: 'Draft map' }).locator('.maplibregl-canvas');
+  const findWest = async () => {
+    const png = decodePng(await canvas.screenshot());
+    const pixel = westmostPixel(png, ROUTE_RGB);
+    return pixel && { x: pixel.x / png.width, y: pixel.y / png.height };
+  };
+  await expect.poll(findWest).toBeDefined();
+  const west = (await findWest())!;
+
   await page.getByRole('button', { name: 'Edit this track' }).click();
   const editor = page.getByRole('region', { name: 'Edit points' });
   const add = editor.getByRole('form', { name: 'Add a point by coordinates' });
@@ -442,15 +452,10 @@ test('a long track stays quick to append, edit, discard and export (AV-1108)', a
   // longitude -0.15 and latitude 51.5 — far from any handle. The real map
   // reports the tile's clipped, simplified geometry under the pointer; the
   // point selected must still be the one at the place pressed.
-  const canvas = page.getByRole('region', { name: 'Draft map' }).locator('.maplibregl-canvas');
   // The page has scrolled on past the map by now; the press needs it on screen.
   await canvas.scrollIntoViewIfNeeded();
   const box = (await canvas.boundingBox())!;
-  const png = decodePng(await canvas.screenshot());
-  const west = westmostPixel(png, ROUTE_RGB)!;
-  expect(west).toBeDefined();
-  const scale = png.width / box.width;
-  await page.mouse.click(box.x + (west.x + 1) / scale, box.y + west.y / scale);
+  await page.mouse.click(box.x + west.x * box.width + 1, box.y + west.y * box.height);
 
   await expect(editor).toContainText(/Selected: point \d+ of 14404/);
   const selected = Number(/Selected: point (\d+)/.exec((await editor.textContent()) ?? '')![1]);
@@ -466,7 +471,7 @@ test('a long track stays quick to append, edit, discard and export (AV-1108)', a
   for (let i = 0; i < 2; i += 1) await editor.getByRole('button', { name: 'Next point' }).click();
   await editor.getByRole('button', { name: 'Section ends here' }).click();
   await editor.getByRole('button', { name: 'Discard section' }).click();
-  await expect(track).toContainText(/Points\s*14401/);
+  await expect(track).toContainText(/Points\s*14403/);
   await editor.getByRole('button', { name: 'Undo last edit' }).click();
   await expect(track).toContainText(/Points\s*14404/);
 

@@ -61,6 +61,8 @@ test('opens a log to the lap table, picks a lap, and reads the channels along it
   await page.getByRole('banner').getByRole('button', { name: /Tools/ }).click();
   await page.getByRole('menuitem', { name: 'Track session' }).click();
   await expect(page).toHaveURL(/#\/track-session$/);
+  // The URL changes before the page does, and the viewer's file input would take the file.
+  await expect(page.getByRole('heading', { name: 'Track session', level: 2 })).toBeVisible();
   await openLog(page, 'three-laps.csv', logCsv([20, 24, 22]));
 
   const timing = page.getByRole('region', { name: 'Lap timing' });
@@ -117,6 +119,7 @@ test('selects a corner: the map and the charts zoom to its stretch, and Whole la
   await page.getByRole('banner').getByRole('button', { name: /Tools/ }).click();
   await page.getByRole('menuitem', { name: 'Track session' }).click();
   await expect(page).toHaveURL(/#\/track-session$/);
+  await expect(page.getByRole('heading', { name: 'Track session', level: 2 })).toBeVisible();
   await page.evaluate(
     ([key, start]) => localStorage.setItem(key, JSON.stringify([{ id: 'e2e-big', mode: 'circuit', start, sectors: [], savedAt: 2 }])),
     [TIMING_LINES_STORAGE_KEY, BIG_LINE] as const,
