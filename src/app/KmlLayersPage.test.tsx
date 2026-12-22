@@ -28,11 +28,13 @@ const { FakeMap, latestMap, resetMapLibreMock } = await import('../test/helpers/
 const { binaryFixtureFile, fixtureFile } = await import('../test/helpers/fixtures');
 const { useRouteDraftStore } = await import('../state/routeDraftStore');
 const { useInteractionStore } = await import('../state/interactionStore');
+const { useKmlLayersStore } = await import('../state/kmlLayersStore');
 const { fireEvent, within } = await import('@testing-library/react');
 
 beforeEach(() => {
   resetMapLibreMock();
   useRouteDraftStore.getState().clear();
+  useKmlLayersStore.getState().clear();
   useInteractionStore.setState({ unitSystem: 'metric' });
   window.location.hash = `#${ROUTES.kmlLayers}`;
 });
@@ -509,6 +511,7 @@ describe('KML layers page', () => {
         fetched.mockClear();
         act(() => {
           useRouteDraftStore.getState().clear();
+          useKmlLayersStore.getState().clear();
           useInteractionStore.setState({ basemapEnabled: false });
           window.location.hash = `#${ROUTES.kmlLayers}`;
         });
@@ -528,12 +531,56 @@ describe('KML layers page', () => {
       await userEvent.click(button());
       await screen.findByRole('region', { name: 'Planned track' });
       window.location.hash = `#${ROUTES.kmlLayers}`;
-      // Leaving the page loses its project: open the file again and pick the other line.
-      await userEvent.upload(await screen.findByTestId('kml-input'), fixtureFile('elevation-two-lines.kml', 'application/vnd.google-earth.kml+xml'));
-      await userEvent.click(await screen.findByRole('checkbox', { name: /^Ridge/ }));
+      // The page kept its file and its pick: pick the other line in its place.
+      await userEvent.click(await screen.findByRole('checkbox', { name: /^Climb/ }));
+      await userEvent.click(screen.getByRole('checkbox', { name: /^Ridge/ }));
       await userEvent.click(button());
       return screen.getByRole('dialog', { name: 'Open in Route Builder' });
     }
+
+    it('keeps the page for the way back, and takes the edited route as a new track', async () => {
+      await openAndPick('elevation-two-lines.kml', 'Climb');
+      const before = useKmlLayersStore.getState().project;
+      await userEvent.click(button());
+      await userEvent.click(await screen.findByRole('button', { name: 'Back to KML layers' }));
+      expect(await screen.findByRole('checkbox', { name: /^Climb/ })).toBeChecked();
+      expect(useKmlLayersStore.getState().project).toBe(before);
+      act(() => latestMap().completeStyleLoad());
+      expect(latestMap().fitBoundsCalls.length).toBeGreaterThan(0);
+
+      act(() => { window.location.hash = `#${ROUTES.routeBuilder}`; });
+      await screen.findByRole('region', { name: 'Planned track' });
+      act(() => void useRouteDraftStore.getState().movePoint(useRouteDraftStore.getState().draft!.points[0]!.id, { lat: 10, lon: 20 }));
+      await userEvent.click(screen.getByRole('button', { name: /^Send to KML layers/ }));
+      const { project, selLines } = useKmlLayersStore.getState();
+      expect(project.layers.slice(0, -1)).toEqual(before.layers);
+      const sent = project.layers.at(-1)!.features;
+      expect(sent.map((f) => f.name)).toEqual(['Climb']);
+      expect(sent[0]!.coords![0]).toEqual([20, 10, 100]);
+      expect(selLines).toEqual([sent[0]!.id]);
+      expect(screen.getAllByRole('checkbox', { name: /^Climb/ }).map((box) => (box as HTMLInputElement).checked)).toEqual([false, true]);
+    });
+
+    it('offers the Route Builder no way to a KML page with nothing open', async () => {
+      window.location.hash = `#${ROUTES.routeBuilder}`;
+      render(<App />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Start a blank track' }));
+      expect(screen.queryByRole('button', { name: /KML layers/ })).not.toBeInTheDocument();
+    });
+
+    it('closes every file from the header, once confirmed, and starts afresh', async () => {
+      await openAndPick('elevation-two-lines.kml', 'Climb');
+      const close = () => within(document.querySelector<HTMLElement>('.shell__header')!).getByRole('button', { name: 'Close KML' });
+      await userEvent.click(close());
+      await userEvent.click(within(screen.getByRole('dialog', { name: 'Close KML' })).getByRole('button', { name: 'Cancel' }));
+      expect(screen.getByRole('checkbox', { name: /^Climb/ })).toBeChecked();
+      await userEvent.click(close());
+      await userEvent.click(screen.getByRole('button', { name: 'Close and discard' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Close KML' })).not.toBeInTheDocument();
+      expect(useKmlLayersStore.getState()).toMatchObject({ selLines: [], links: [], pointEdits: [], project: { layers: [], sources: [] } });
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Open KML, KMZ/ })).toHaveFocus());
+    });
 
     it('asks what to do with a draft already held; Cancel leaves it and stays', async () => {
       const dialog = await withHeldDraft();

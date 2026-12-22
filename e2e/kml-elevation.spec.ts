@@ -75,15 +75,23 @@ test('asks before it touches a draft the Route Builder already holds', async ({ 
   const points = page.getByRole('region', { name: 'Planned track' }).getByText('Points', { exact: true }).locator('xpath=following-sibling::dd');
   await expect(points).toHaveText('3');
 
-  // Back on the KML page (its work is gone with it), pick the other line.
-  await page.goto('./#/kml-layers');
-  await page.getByTestId('kml-input').setInputFiles(TWO_LINES);
+  // Back on the KML page, as it was left: pick the other line.
+  await page.getByRole('button', { name: 'Back to KML layers' }).click();
+  await page.getByRole('checkbox', { name: /^Climb/ }).uncheck();
   await page.getByRole('checkbox', { name: /^Ridge/ }).check();
   await page.getByRole('button', { name: 'Open in Route Builder' }).click();
   const dialog = page.getByRole('dialog', { name: 'Open in Route Builder' });
   await dialog.getByRole('button', { name: 'Add to the end of the draft' }).click();
   await expect(page).toHaveURL(/#\/route-builder$/);
   await expect(points).toHaveText('6');
+
+  // Sent back, the route is a new track beside the two; closed, the page is empty.
+  await page.getByRole('button', { name: /^Send to KML layers/ }).click();
+  await expect(page).toHaveURL(/#\/kml-layers$/);
+  await expect(page.getByRole('region', { name: 'Tracks' }).getByRole('checkbox')).toHaveCount(4);
+  await page.getByRole('banner').getByRole('button', { name: 'Close KML' }).click();
+  await page.getByRole('button', { name: 'Close and discard' }).click();
+  await expect(page.getByRole('button', { name: /^Open KML, KMZ/ })).toBeVisible();
 });
 
 test('looks up the elevation of a track that has none on its way to the Route Builder', async ({ page }) => {

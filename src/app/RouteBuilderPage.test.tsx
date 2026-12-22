@@ -680,12 +680,12 @@ describe('editing points on the map (AV-1104)', () => {
     expect(draft().points.some((p) => p.lon === 25)).toBe(true);
   });
 
-  it('says plainly that points are not dragged', async () => {
+  it('says how to move a point without dragging', async () => {
     window.location.hash = '#/route-builder';
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: 'Start a blank track' }));
     await readyMap();
-    expect(within(editor()).getByRole('status')).toHaveTextContent(/Points are not dragged/);
+    expect(within(editor()).getByRole('status')).toHaveTextContent(/To move a point without dragging/);
   });
 });
 

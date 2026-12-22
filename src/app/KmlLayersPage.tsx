@@ -1,13 +1,13 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { Feature, FeatureCollection } from 'geojson';
-import { useNavigate } from 'react-router-dom';
+import { createPortal } from 'react-dom';
+import { useNavigate, useOutletContext } from 'react-router-dom';
 import { download } from '../components/ExportPanel';
 import { FileDropZone } from '../components/FileDropZone';
 import { MapPlaceholder } from '../components/MapPlaceholder';
 import { ElevationProfile } from '../components/ElevationProfile';
 import { Modal } from '../components/Modal';
 import {
-  EMPTY_PROJECT,
   addLayer,
   addPointFeature,
   addTrackFile,
@@ -45,7 +45,9 @@ import { SUPPORTED_FORMATS } from '../parsers/detectFormat';
 import { fillElevations } from '../elevation/terrainElevation';
 import { draftFromActivity } from '../domain/routeDraft';
 import { useInteractionStore } from '../state/interactionStore';
+import { useKmlLayersStore } from '../state/kmlLayersStore';
 import { useRouteDraftStore } from '../state/routeDraftStore';
+import type { ShellContext } from './AppShell';
 import { ROUTES } from './routes';
 
 const KmlMap = lazy(() => import('../components/KmlMap').then((m) => ({ default: m.KmlMap })));
@@ -112,6 +114,15 @@ export function boxOf(coords: KmlCoord[]): [number, number, number, number] {
  * concept. Nothing leaves the tab but map tiles.
  */
 export function KmlLayersPage() {
+  // Closing the files starts the page afresh, with every selection and dialog of theirs gone.
+  return <KmlLayers key={useKmlLayersStore((state) => state.session)} />;
+}
+
+function KmlLayers() {
+  const headerSlot = useOutletContext<ShellContext>().uploadSlot;
+  const closeAll = useKmlLayersStore((state) => state.clear);
+  /** Open while the reader confirms closing the files. */
+  const [closing, setClosing] = useState(false);
   const basemapEnabled = useInteractionStore((state) => state.basemapEnabled);
   const unitSystem = useInteractionStore((state) => state.unitSystem);
   const navigate = useNavigate();
@@ -125,10 +136,10 @@ export function KmlLayersPage() {
   useEffect(() => () => lookup.current?.abort(), []);
   /** AV-1503. The chart's cursor, kept with the activity it was read from so an edit cannot leave it on another track. */
   const [hover, setHover] = useState<{ track: unknown; index: number }>();
-  const [project, setProject] = useState<KmlProject>(EMPTY_PROJECT);
-  const [selLines, setSelLines] = useState<number[]>([]);
+  const { project, selLines, links, pointEdits, update } = useKmlLayersStore();
+  const setProject = (next: KmlProject | ((p: KmlProject) => KmlProject)) => update('project', next);
+  const setSelLines = (next: number[] | ((s: number[]) => number[])) => update('selLines', next);
   const [notes, setNotes] = useState<string[]>([]);
-  const [links, setLinks] = useState<{ file: string; href: string }[]>([]);
   const [tol, setTol] = useState('20');
   const [removeOriginals, setRemoveOriginals] = useState(false);
   const [moveTarget, setMoveTarget] = useState('');
@@ -142,20 +153,19 @@ export function KmlLayersPage() {
   const [selPoint, setSelPoint] = useState<{ id: number; index: number }>();
   /** The line the Edit points panel is open for. */
   const [panelFor, setPanelFor] = useState<number>();
-  /** Every point moved or removed, as the line before and after it, latest last, for Undo. */
-  const [pointEdits, setPointEdits] = useState<{ id: number; before: KmlCoord[]; after: KmlCoord[] }[]>([]);
   const editButton = useRef<HTMLButtonElement>(null);
   /** Where the arrow keys put an item, for a screen reader. */
   const [moved, setMoved] = useState('');
   const mapRef = useRef<HTMLElement>(null);
-  const [view, setView] = useState<{ key: number; box: [number, number, number, number] }>();
+  // Back from another page, the map opens on what is picked, or on everything.
+  const [view, setView] = useState<{ key: number; box: [number, number, number, number] } | undefined>(() => {
+    const features = project.layers.flatMap((l) => l.features);
+    const picked = features.filter((f) => selLines.includes(f.id));
+    const coords = (picked.length ? picked : features).flatMap((f) => f.coords ?? []);
+    return coords.length ? { key: 0, box: boxOf(coords) } : undefined;
+  });
   /** A place clicked on the elevation chart, for the map to centre on; a new array each click, so the same place centres again. */
   const [centerOn, setCenterOn] = useState<[number, number]>();
-
-  const latest = useRef(project);
-  useEffect(() => {
-    latest.current = project;
-  }, [project]);
 
   // AV-1502 (TD-117): where the focus goes after an item is deleted, best first; the first one still on the page
   // wins. Never the file's delete button: a second Enter there would take the whole file.
@@ -208,6 +218,7 @@ export function KmlLayersPage() {
   };
 
   const openFiles = async (files: File[]) => {
+    const { session } = useKmlLayersStore.getState();
     // AV-1501 (TD-116). A KMZ (by name, or by its ZIP signature, so a KMZ saved as .kml still opens) is unpacked to its KML.
     const reads = await Promise.all(
       files.map(async (file): Promise<{ text: string; others?: number; error?: string; activity?: Activity }> => {
@@ -226,7 +237,8 @@ export function KmlLayersPage() {
     );
     // The project as it is now, not when the files were dropped: an edit made
     // while a big file was being read is kept.
-    let next = latest.current;
+    if (useKmlLayersStore.getState().session !== session) return;
+    let next = useKmlLayersStore.getState().project;
     /** Refusals and the notes on what a KMZ's other files become. */
     const refused: string[] = [];
     const found: { file: string; href: string }[] = [];
@@ -253,21 +265,20 @@ export function KmlLayersPage() {
         refused.push(`${file.name} could not be read: ${error instanceof Error ? error.message : String(error)}`);
       }
     });
-    // At once, not in the effect after render: a second drop that finishes reading first starts from this one.
-    latest.current = next;
     commit(next);
     setNotes(refused);
-    setLinks((l) => [...l, ...found]);
+    update('links', (l) => [...l, ...found]);
     fitTo(added);
   };
 
   const coordsOf = (p: KmlProject, id: number) => allLines(p).find((x) => x.feature.id === id)?.feature.coords;
   /** Commits an edit of a line's points, kept for Undo. */
   const editLine = (id: number, change: (p: KmlProject) => KmlProject) => {
-    const before = coordsOf(latest.current, id);
+    const held = useKmlLayersStore.getState().project;
+    const before = coordsOf(held, id);
     if (!before) return;
-    const next = change(latest.current);
-    setPointEdits((edits) => [...edits, { id, before, after: coordsOf(next, id)! }]);
+    const next = change(held);
+    update('pointEdits', (edits) => [...edits, { id, before, after: coordsOf(next, id)! }]);
     commit(next);
   };
   const movePoint = (id: number, index: number, at: [number, number]) => editLine(id, (p) => moveLinePoint(p, id, index, at));
@@ -280,7 +291,7 @@ export function KmlLayersPage() {
   };
   const undoEdit = () => {
     if (!lastEdit) return;
-    setPointEdits((edits) => edits.slice(0, -1));
+    update('pointEdits', (edits) => edits.slice(0, -1));
     commit(setLineCoords(project, lastEdit.id, lastEdit.before));
   };
 
@@ -536,6 +547,23 @@ export function KmlLayersPage() {
               />
             )}
 
+            {headerSlot && createPortal(
+              <button type="button" className="button shell__close" onClick={() => setClosing(true)}>Close KML</button>,
+              headerSlot,
+            )}
+            {closing && (
+              <Modal title="Close KML" closeLabel="Close" onClose={() => setClosing(false)}>
+                <p>Every file on this page is closed, and changes not saved as KML are lost. This cannot be undone.</p>
+                <p className="video__actions">
+                  <button type="button" className="button button--primary" onClick={() => {
+                    closeAll();
+                    requestAnimationFrame(() => document.querySelector<HTMLElement>('.dropzone__target')?.focus());
+                  }}>Close and discard</button>
+                  <button type="button" className="button" onClick={() => setClosing(false)}>Cancel</button>
+                </p>
+              </Modal>
+            )}
+
             {handOver && (
               <Modal title="Open in Route Builder" closeLabel="Close" onClose={() => setHandOver(false)}>
                 <p>The Route Builder already holds a track. What should become of it?</p>
@@ -767,7 +795,7 @@ export function KmlLayersPage() {
                   <Icon d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
                 </button>
                 <button type="button" className="icon-button" aria-label="Open in Route Builder"
-                  title="Open the picked lines, joined, in the Route Builder, looking up any elevation they lack. This page's work is not kept."
+                  title="Open the picked lines, joined, in the Route Builder, looking up any elevation they lack."
                   disabled={!picked || lookingUp} onClick={() => (useRouteDraftStore.getState().draft?.points.length ? setHandOver(true) : void openInBuilder(false))}>
                   <Icon d="M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7.5 15.5C12 13 8 10 16.5 9" />
                 </button>
@@ -781,7 +809,7 @@ export function KmlLayersPage() {
                 </button>
               </div>
               {lookingUp && <p role="status">Looking up the track’s elevation…</p>}
-              <p>Pick lines here or on the map. The number is the order Join follows. With one line picked, drag its points on the map to move them, or press one and then Delete to remove it; Edit points types their places, or splits the line at one. A right-click on a line splits it there. Open in Route Builder leaves this page, and its work is not kept; a track without elevation has it looked up from online terrain tiles, unless basemap tiles are off in Settings.</p>
+              <p>Pick lines here or on the map. The number is the order Join follows. With one line picked, drag its points on the map to move them, or press one and then Delete to remove it; Edit points types their places, or splits the line at one. A right-click on a line splits it there. Open in Route Builder leaves this page as it is, to come back to; a track without elevation has it looked up from online terrain tiles, unless basemap tiles are off in Settings.</p>
               <ul className="kml-list">
                 {lines.map(({ feature: f, layer: l }) => {
                   const n = liveSel.indexOf(f.id);

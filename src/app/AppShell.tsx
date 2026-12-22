@@ -16,7 +16,7 @@ import { useRouteMetadata } from './useRouteMetadata';
  */
 export interface ShellContext {
   openSettings: () => void;
-  /** The place in the header, beside Settings, where a page's own upload button goes. */
+  /** The place in the header, beside Settings, where a page's own buttons go. */
   uploadSlot: HTMLElement | null;
 }
 

@@ -137,7 +137,7 @@ body {
   .shell__header { gap: 12px; }
   /* With an upload button as well as Close activity, the row can be too narrow for them all. */
   .shell__header:has(.shell__upload > *) { flex-wrap: wrap; }
-  .shell__header:has(.shell__upload > *) .shell__actions { margin-left: auto; }
+  .shell__header:has(.shell__upload > *) .shell__actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 }
 .shell__brand:hover { color: var(--accent); }
 .shell__brand:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }

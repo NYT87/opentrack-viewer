@@ -1,6 +1,8 @@
 import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import type { FeatureCollection, Point } from 'geojson';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { ROUTES } from './routes';
+import { useKmlLayersStore } from '../state/kmlLayersStore';
 import { WarningList } from '../components/ErrorPanel';
 import { ElevationProfile } from '../components/ElevationProfile';
 import { MapPlaceholder } from '../components/MapPlaceholder';
@@ -81,9 +83,8 @@ const NO_MARKER = pointToGeoJSON(undefined);
  *
  * Editing (AV-1104) is by hand and by straight lines: a press on the map adds
  * a point at the end of the track or moves the one picked out, and the same
- * can be typed as coordinates. Points are not dragged — there is no drag
- * handle and nothing suggests one — because a drag has no keyboard form, and
- * a deliberate press-to-move does. Every edit goes through the model's own
+ * can be typed as coordinates. A point can also be dragged with Shift
+ * held; a drag has no keyboard form, so press-to-move and typing stay. Every edit goes through the model's own
  * operation, so a refused place is explained and changes nothing.
  *
  * A section (AV-1105) is marked from the selected point — where it starts,
@@ -93,6 +94,10 @@ const NO_MARKER = pointToGeoJSON(undefined);
  */
 export function RouteBuilderPage() {
   const draft = useRouteDraftStore((state) => state.draft);
+  const navigate = useNavigate();
+  /** Files are open on the KML layers page: it can be gone back to, and take this track. */
+  const kmlOpen = useKmlLayersStore((state) => state.project.sources.length > 0);
+  const addTrackToKml = useKmlLayersStore((state) => state.addTrack);
   /** What became of the elevation of a track handed over by the KML layers page. */
   const handedOver = useLocation().state as { draftId?: string; elevationNote?: string } | null;
   const canUndo = useRouteDraftStore((state) => state.history.length > 0);
@@ -401,6 +406,32 @@ export function RouteBuilderPage() {
               tab; nothing is uploaded, stored or sent anywhere.
             </p>
           </header>
+        )}
+
+        {kmlOpen && (
+          <section className="prose" aria-label="KML layers">
+            <p className="video__actions">
+              <button type="button" className="button" onClick={() => navigate(ROUTES.kmlLayers)}>
+                Back to KML layers
+              </button>
+              {draft && (
+                <button
+                  type="button"
+                  className="button"
+                  title="Add this route to the open KML files as a new track"
+                  // A line needs two points in one stretch.
+                  disabled={!route.featureCollection.features.length}
+                  onClick={() => {
+                    if (!track?.ok) return;
+                    addTrackToKml(track.value, draft.name?.trim() || 'Planned track');
+                    navigate(ROUTES.kmlLayers);
+                  }}
+                >
+                  Send to KML layers as a new track
+                </button>
+              )}
+            </p>
+          </section>
         )}
 
         {!draft && (
@@ -838,8 +869,8 @@ function PointEditor({
           (mode === 'move' && selected
             ? `Press the map to move point ${selectedIndex + 1} there.`
             : mode === 'add'
-              ? 'Press the map to add a point at the end of the track, or type a place above. Points are not dragged: to move one, select it and press where it should go, or type its new place.'
-              : 'Press a point on the map to select it. To extend the track, choose "adds a point" above. Points are not dragged: to move one, select it and press where it should go, or type its new place.')}
+              ? 'Press the map to add a point at the end of the track, or type a place above. To move a point without dragging, select it, choose "moves the selected point there" and press the map, or type its new place.'
+              : 'Press a point on the map to select it. To extend the track, choose "adds a point" above. To move a point without dragging, select it, choose "moves the selected point there" and press the map, or type its new place.')}
       </p>
 
       <p className="video__actions">
