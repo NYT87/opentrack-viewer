@@ -230,11 +230,11 @@ describe('KML layers page', () => {
     // Picked on the map, its layer opens to show it.
     const id = (map.getSource('kml-features')?.data as { features: { properties: { id: number } }[] }).features[0]!.properties.id;
     act(() => map.emit('click', { features: [{ properties: { id } }] }, 'kml-lines'));
-    expect(screen.getByRole('img', { name: 'Line, picked' }).closest('li')).toHaveClass('kml-row--picked');
+    expect(screen.getByRole('button', { name: 'Pick Riverside loop', pressed: true }).closest('li')).toHaveClass('kml-row--picked');
     expect(layerRow).not.toHaveClass('kml-row--picked');
     expect(pick).toBeChecked();
     act(() => map.emit('click', { features: [{ properties: { id } }] }, 'kml-lines'));
-    expect(screen.getByRole('img', { name: 'Line' }).closest('li')).not.toHaveClass('kml-row--picked');
+    expect(screen.getByRole('button', { name: 'Pick Riverside loop', pressed: false }).closest('li')).not.toHaveClass('kml-row--picked');
   });
 
   it('reorders the items of a layer with the arrow keys on the grip, which keeps the focus', async () => {
