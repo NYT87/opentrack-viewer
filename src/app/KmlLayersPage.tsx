@@ -38,6 +38,7 @@ import {
 } from '../kml/kmlLayers';
 import type { KmlCoord } from '../kml/kmlGeometry';
 import type { Activity } from '../domain/activity';
+import { exportActivity, safeFileStem } from '../exporters';
 import { isZip, readKmz } from '../kml/kmz';
 import { activityToKmlLines, pickedLinesToActivity } from '../kml/kmlActivity';
 import { parseActivityFile } from '../parsers';
@@ -73,6 +74,7 @@ const GEOM_ICON: Record<KmlFeature['geom'], { d: string; label: string }> = {
 const geomColor = (f: KmlFeature) => (f.geom === 'Line' ? lineColor(f.id) : f.geom === 'Point' ? POINT_COLOR : undefined);
 
 const PLUS = 'M12 5v14M5 12h14';
+const DOWNLOAD = 'M12 3v12M7 10l5 5 5-5M5 21h14';
 const TRASH = 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6';
 
 /** A stroked 24×24 glyph, drawn like the Settings button's. */
@@ -345,6 +347,19 @@ function KmlLayers() {
     focusAfter.current = [near && `item-${near.id}`, `layer-${l.id}`, `file-${source}`].filter(Boolean) as string[];
     setSelLines((s) => s.filter((x) => x !== l.features[i]!.id));
     commit(deleteFeatures(project, [l.features[i]!.id]));
+  };
+
+  /** Downloads one line as it is now, with the elevation it has: none is looked up. */
+  const saveGpx = async (f: KmlFeature) => {
+    try {
+      // A track file with no name inside is an item named after the file: not "ride.gpx.gpx".
+      const baseName = safeFileStem(f.name.replace(/\.gpx$/i, ''), 'track');
+      const { blob, fileName, warnings } = await exportActivity(pickedLinesToActivity(project, [f.id])!, { format: 'gpx', baseName });
+      download(blob, fileName);
+      setNotes(warnings.map((w) => w.message));
+    } catch (error) {
+      setNotes([`${f.name} could not be saved as GPX: ${error instanceof Error ? error.message : String(error)}`]);
+    }
   };
 
   /** Opens an item's layer, so its row is there to see. */
@@ -685,7 +700,7 @@ function KmlLayers() {
                     </button>
                     <button type="button" className="icon-button" aria-label={`Save ${source} as KML`} title="Save this file's layers as KML"
                       onClick={() => saveKml({ ...project, layers: project.layers.filter((l) => l.source === source) }, source)}>
-                      <Icon d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+                      <Icon d={DOWNLOAD} />
                     </button>
                     <button type="button" className="icon-button" aria-label={`Delete ${source}`} title="Delete this file's layers"
                       onClick={() => commit(deleteSource(project, source))}>
@@ -741,24 +756,39 @@ function KmlLayers() {
                                 </button>
                                 <input type="checkbox" aria-label={`Tick ${f.name}`} title="Shown on the map, and moved by Move" checked={!f.hidden}
                                   onChange={(e) => tickItem(l.id, f.id, e.target.checked)} />
-                                <span className="kml-row__geom" style={{ color: geomColor(f) }} role="img"
-                                  aria-label={GEOM_ICON[f.geom].label + (isPicked ? ', picked' : '')} title={GEOM_ICON[f.geom].label + (isPicked ? ', picked' : '')}>
-                                  <Icon d={GEOM_ICON[f.geom].d} />
-                                </span>
+                                {f.geom === 'Line' ? (
+                                  <button type="button" className="kml-row__geom" style={{ color: geomColor(f) }} aria-label={`Pick ${f.name}`}
+                                    title="Line: pick or unpick it, as in Tracks" aria-pressed={isPicked} onClick={() => toggleLine(f.id)}>
+                                    <Icon d={GEOM_ICON[f.geom].d} />
+                                  </button>
+                                ) : (
+                                  <span className="kml-row__geom" style={{ color: geomColor(f) }} role="img" aria-label={GEOM_ICON[f.geom].label} title={GEOM_ICON[f.geom].label}>
+                                    <Icon d={GEOM_ICON[f.geom].d} />
+                                  </span>
+                                )}
                                 <input key={f.name} className="input kml-row__name" aria-label="Item name" defaultValue={f.name} onKeyDown={blurOnEnter}
                                   onBlur={(e) => {
                                     const name = e.target.value.trim();
                                     if (!name) e.target.value = f.name;
                                     else if (name !== f.name) commit(renameFeature(project, f.id, name));
                                   }} />
-                                <button type="button" className="icon-button kml-row__end" aria-label={`Show ${f.name} on the map`}
-                                  title={f.coords ? 'Show on the map' : 'This shape is not drawn on the map'} disabled={!f.coords} onClick={() => showOnMap(f)}>
-                                  <Icon d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v4M12 18v4M2 12h4M18 12h4" />
-                                </button>
-                                <button type="button" className="icon-button" aria-label={`Delete ${f.name}`} title="Delete item" data-del={`item-${f.id}`}
-                                  onClick={() => deleteItem(source, l, i)}>
-                                  <Icon d={TRASH} />
-                                </button>
+                                {/* Kept together when the row wraps. */}
+                                <span className="kml-row__buttons kml-row__end">
+                                  {f.geom === 'Line' && (
+                                    <button type="button" className="icon-button" aria-label={`Download ${f.name} as GPX`} title="Download as GPX"
+                                      onClick={() => void saveGpx(f)}>
+                                      <Icon d={DOWNLOAD} />
+                                    </button>
+                                  )}
+                                  <button type="button" className="icon-button" aria-label={`Show ${f.name} on the map`}
+                                    title={f.coords ? 'Show on the map' : 'This shape is not drawn on the map'} disabled={!f.coords} onClick={() => showOnMap(f)}>
+                                    <Icon d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v4M12 18v4M2 12h4M18 12h4" />
+                                  </button>
+                                  <button type="button" className="icon-button" aria-label={`Delete ${f.name}`} title="Delete item" data-del={`item-${f.id}`}
+                                    onClick={() => deleteItem(source, l, i)}>
+                                    <Icon d={TRASH} />
+                                  </button>
+                                </span>
                               </li>
                               );
                             })}
@@ -809,7 +839,7 @@ function KmlLayers() {
                 </button>
               </div>
               {lookingUp && <p role="status">Looking up the track’s elevation…</p>}
-              <p>Pick lines here or on the map. The number is the order Join follows. With one line picked, drag its points on the map to move them, or press one and then Delete to remove it; Edit points types their places, or splits the line at one. A right-click on a line splits it there. Open in Route Builder leaves this page as it is, to come back to; a track without elevation has it looked up from online terrain tiles, unless basemap tiles are off in Settings.</p>
+              <p>Pick lines here, on the map, or by their icon in an opened layer. The number is the order Join follows. With one line picked, drag its points on the map to move them, or press one and then Delete to remove it; Edit points types their places, or splits the line at one. A right-click on a line splits it there. Open in Route Builder leaves this page as it is, to come back to; a track without elevation has it looked up from online terrain tiles, unless basemap tiles are off in Settings.</p>
               <ul className="kml-list">
                 {lines.map(({ feature: f, layer: l }) => {
                   const n = liveSel.indexOf(f.id);

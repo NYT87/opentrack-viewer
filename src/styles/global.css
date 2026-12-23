@@ -1941,12 +1941,19 @@ input[type='range'].privacy-trim__handle { appearance: none; -webkit-appearance:
 .kml-row--highlight { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 /* A row's buttons sit at its right edge, so file and layer deletes line up. */
 .kml-row__end { margin-left: auto; }
+.kml-row__buttons { display: inline-flex; flex: none; gap: 8px; }
 .kml-file { margin-bottom: 8px; }
 .icon-button:disabled { opacity: 0.4; cursor: not-allowed; border-color: var(--border); }
 /* An item's kind, in its map colour; a shape the map cannot draw stays muted. */
 .kml-row__geom { display: inline-flex; flex: none; color: var(--text-muted); }
 .kml-row__geom svg { width: 18px; height: 18px; }
-/* A line picked in Tracks or on the map: its row tinted, its glyph a badge in the line's colour. */
+/* A line's glyph picks it. The press area reaches past the glyph, into the row's gaps, so the row keeps its size. */
+button.kml-row__geom { position: relative; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+button.kml-row__geom::after { content: ''; position: absolute; inset: -8px; }
+button.kml-row__geom:hover { outline: 1px solid var(--accent); outline-offset: 4px; }
+button.kml-row__geom:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; }
+@media (pointer: coarse) { button.kml-row__geom::after { inset: -13px -8px; } }
+/* A line picked in its layer, in Tracks or on the map: its row tinted, its glyph a badge in the line's colour. */
 .kml-row--picked { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 2px; }
 .kml-row--picked .kml-row__geom { border-radius: 6px; box-shadow: 0 0 0 4px currentColor; background: currentColor; }
 .kml-row--picked .kml-row__geom svg { stroke: #fff; stroke-width: 3; }
